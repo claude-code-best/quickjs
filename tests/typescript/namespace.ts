@@ -37,4 +37,16 @@ const Name = "outer";
 namespace Types { export namespace Name { export type T = number; } }
 namespace Types { export function read() { return Name; } }
 assert(Types.read(), "outer");
+
+namespace Defaults {
+    export let [x, y = x * 2, read = () => x]: [number, number?, (() => number)?] = [21];
+    export let { a = 42, b = a } = {}, copy = b;
+}
+namespace Defaults { export type x = number; }
+namespace Defaults { export function value(): x { return x; } }
+assert(Defaults.y, 42);
+assert(Defaults.copy, 42);
+Defaults.x = 7;
+assert(Defaults.read(), 7);
+assert(Defaults.value(), 7);
 console.log("namespace ok");

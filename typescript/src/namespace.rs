@@ -7,13 +7,14 @@ use oxc_allocator::Allocator;
 use oxc_ast::{ast::*, builder::AstBuilder};
 use oxc_ast_visit::{VisitMut, walk_mut};
 use oxc_semantic::{ScopeFlags, ScopeId, Scoping, SymbolId};
+use oxc_span::{SPAN, Span};
 
 #[derive(Default)]
 pub struct Namespaces<'a> {
     blocks: HashMap<ScopeId, SymbolId>,
     children: HashMap<(SymbolId, Ident<'a>), SymbolId>,
-    exports: HashMap<(SymbolId, Ident<'a>), SymbolId>,
-    variables: HashSet<SymbolId>,
+    exports: Vec<(SymbolId, Ident<'a>, SymbolId)>,
+    variables: HashMap<SymbolId, Span>,
 }
 
 impl<'a> Namespaces<'a> {
@@ -31,16 +32,25 @@ impl<'a> Namespaces<'a> {
                     match (&export.declaration, owner) {
                         (Declaration::TSNamespaceDeclaration(ns), _) => self.namespace(ns, owner),
                         (Declaration::VariableDeclaration(vars), Some(owner)) => {
+                            // Oxc publishes all bindings after a destructuring
+                            // declaration, but simple bindings individually.
+                            let delayed = vars
+                                .declarations
+                                .iter()
+                                .any(|v| !v.id.is_binding_identifier());
                             for var in &vars.declarations {
                                 for id in var.id.get_binding_identifiers() {
-                                    self.exports.insert((owner, id.name), id.symbol_id());
-                                    self.variables.insert(id.symbol_id());
+                                    self.exports.push((owner, id.name, id.symbol_id()));
+                                    self.variables.insert(
+                                        id.symbol_id(),
+                                        if delayed { vars.span } else { SPAN },
+                                    );
                                 }
                             }
                         }
                         (decl, Some(owner)) => {
                             if let Some(id) = decl.id() {
-                                self.exports.insert((owner, id.name), id.symbol_id());
+                                self.exports.push((owner, id.name, id.symbol_id()));
                             }
                         }
                         _ => {}
@@ -60,7 +70,7 @@ impl<'a> Namespaces<'a> {
         // parent blocks Oxc assigns different symbols to the same child.
         let group = if let Some(parent) = parent {
             let key = (parent, ns.id.name);
-            self.exports.insert(key, symbol);
+            self.exports.push((parent, ns.id.name, symbol));
             *self.children.entry(key).or_insert(symbol)
         } else {
             symbol
@@ -74,11 +84,20 @@ impl<'a> Namespaces<'a> {
 
     pub fn rewrite(self, arena: &'a Allocator, program: &mut Program<'a>, scopes: &Scoping) {
         if !self.exports.is_empty() {
+            // Type-only declarations in later blocks do not hide a value.
+            let exports = self
+                .exports
+                .into_iter()
+                .filter(|&(_, _, symbol)| scopes.symbol_flags(symbol).is_value())
+                .map(|(owner, name, _)| (owner, name))
+                .collect();
             Rewrite {
                 ast: AstBuilder::from_program(arena, program),
                 scopes,
                 params: HashMap::new(),
-                namespaces: self,
+                blocks: self.blocks,
+                variables: self.variables,
+                exports,
             }
             .visit_program(program);
         }
@@ -89,7 +108,9 @@ struct Rewrite<'a, 's> {
     ast: AstBuilder<'a>,
     scopes: &'s Scoping,
     params: HashMap<ScopeId, Ident<'a>>,
-    namespaces: Namespaces<'a>,
+    blocks: HashMap<ScopeId, SymbolId>,
+    variables: HashMap<SymbolId, Span>,
+    exports: HashSet<(SymbolId, Ident<'a>)>,
 }
 
 impl<'a> Rewrite<'a, '_> {
@@ -105,15 +126,16 @@ impl<'a> Rewrite<'a, '_> {
             {
                 // A real lexical declaration takes precedence over exports
                 // from any other block, including an outer namespace.
-                if !self.namespaces.variables.contains(&symbol) {
+                let delayed = self.variables.get(&symbol)?;
+                // Defaults such as [x, y = x] read the local before the
+                // export is published. Closures still need a live property.
+                if scope == reference.scope_id() && delayed.contains_inclusive(id.span) {
                     return None;
                 }
             } else if !self
-                .namespaces
                 .blocks
                 .get(&scope)
-                .and_then(|&group| self.namespaces.exports.get(&(group, id.name)))
-                .is_some_and(|&symbol| self.scopes.symbol_flags(symbol).is_value())
+                .is_some_and(|&group| self.exports.contains(&(group, id.name)))
             {
                 continue;
             }
@@ -134,7 +156,7 @@ impl<'a> VisitMut<'a> for Rewrite<'a, '_> {
         // Oxc reuses the original namespace scope for its wrapper function.
         // Use its generated parameter so shadowing the namespace is safe.
         if let Some(scope) = f.scope_id.get()
-            && self.namespaces.blocks.contains_key(&scope)
+            && self.blocks.contains_key(&scope)
             && let Some(param) = f.params.items.first()
             && let Some(name) = param.pattern.get_identifier_name()
         {
