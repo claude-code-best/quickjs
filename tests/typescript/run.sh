@@ -1,0 +1,82 @@
+#!/bin/sh
+set -eu
+qjs=${1:-./qjs-ts}
+dir=$(dirname "$0")
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/qjs-ts.XXXXXXXX")
+trap 'rm -rf "$tmp"' EXIT
+
+check() {
+    expected=$1
+    shift
+    actual=$("$qjs" "$@")
+    if [ "$actual" != "$expected" ]; then
+        echo "$1: expected '$expected', got '$actual'" >&2
+        exit 1
+    fi
+}
+
+check_error() {
+    status=0
+    "$qjs" "$1" >"$tmp/out" 2>"$tmp/err" || status=$?
+    if [ "$status" -eq 0 ] || [ "$status" -gt 127 ] ||
+       ! grep -Fq "$2" "$tmp/err" || [ -s "$tmp/out" ]; then
+        echo "$1: expected failure naming $2" >&2
+        cat "$tmp/out" "$tmp/err" >&2
+        exit 1
+    fi
+}
+
+check 'ts ok' "$dir/main.ts" 'two words' --flag
+check 'tsx ok' "$dir/view.tsx"
+check '<b>42</b> & <i>ok</i>' "$dir/import.js"
+
+# A file with no imports or exports still needs module semantics.
+echo 'const n: number = await Promise.resolve(42); console.log(n)' >"$tmp/plain file.ts"
+check 42 "$tmp/plain file.ts"
+
+echo 'console.log("unexpected"); const bad: number = ;' >"$tmp/bad.ts"
+echo 'const el = <a></b>;' >"$tmp/bad.tsx"
+echo 'import "./bad.tsx";' >"$tmp/entry.ts"
+echo 'throw new Error("failed");' >"$tmp/throw.ts"
+check_error "$tmp/bad.ts" bad.ts
+check_error "$tmp/entry.ts" bad.tsx
+check_error "$tmp/throw.ts" throw.ts
+
+check 'automatic ok' "$dir/automatic.tsx"
+check '["<b>42</b>","Two",true]' "$dir/compare.tsx"
+
+mkdir "$tmp/lib"
+echo 'export const n: number = 42;' >"$tmp/lib/index.mts"
+echo 'export const n: number = -1;' >"$tmp/local.ts"
+echo 'export const n = 0;' >"$tmp/local.js"
+cat >"$tmp/imports.mts" <<'JS'
+import * as lib from "./lib";
+import * as alias from "./lib/index.mjs";
+import { n } from "./local.js";
+import text from "./lib/index.mts" with { type: "text" };
+console.log(lib === alias, lib.n + n, text.includes(": number"));
+JS
+check 'true 42 true' "$tmp/imports.mts"
+
+echo 'import { get } from "./helper"; export function answer() { return 42; } console.log(get());' >"$tmp/main.ts"
+echo 'import { answer } from "./main.js"; export const get = () => answer();' >"$tmp/helper.ts"
+check 42 "$tmp/main.ts"
+
+echo 'declare const n: number;' >"$tmp/test.d.ts"
+check_error "$tmp/test.d.ts" test.d.ts
+printf '\377' >"$tmp/utf.ts"
+check_error "$tmp/utf.ts" 'UTF-8'
+echo 'import "./absent.ts";' >"$tmp/missing.ts"
+check_error "$tmp/missing.ts" absent.ts
+
+# Optional reference compiler. No tsc or JS host is needed by the runtime.
+if [ -n "${TSC:-}" ]; then
+    "$TSC" --version | grep '^Version 6\.'
+    "$TSC" --noCheck --noEmit --module esnext --target esnext --jsx react \
+        --allowImportingTsExtensions "$dir"/*.ts "$dir"/*.tsx
+    "$TSC" --noCheck --target esnext --module esnext --jsx react \
+        --outDir "$tmp" "$dir/compare.tsx"
+    "$qjs" "$dir/compare.tsx" >"$tmp/direct"
+    ./qjs -m "$tmp/compare.js" >"$tmp/reference"
+    cmp "$tmp/reference" "$tmp/direct"
+fi

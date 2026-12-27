@@ -296,6 +296,14 @@ $(OBJDIR)/ts-loader.o: typescript/loader.c | $(OBJDIR)
 qjs-ts: $(OBJDIR)/qjs-ts.o $(OBJDIR)/ts-loader.o $(OBJDIR)/repl.o $(QJS_LIB_OBJS) $(TS_LIB)
 	$(CC) $(LDFLAGS) $(LDEXPORT) -o $@ $^ $(LIBS)
 
+.PHONY: test-typescript test-typescript-compat
+test-typescript: qjs-ts
+	sh tests/typescript/run.sh ./qjs-ts
+
+TSC ?= tsc
+test-typescript-compat: qjs-ts qjs
+	TSC="$(TSC)" sh tests/typescript/run.sh ./qjs-ts
+
 qjs-debug$(EXE): $(patsubst %.o, %.debug.o, $(QJS_OBJS))
 	$(CC) $(LDFLAGS) -o $@ $^ $(LIBS)
 
