@@ -26,6 +26,8 @@ check_error() {
     fi
 }
 
+sh "$dir/packages.sh" "$qjs"
+
 check 'ts ok' "$dir/main.ts" 'two words' --flag
 check 'tsx ok' "$dir/view.tsx"
 check '<b>42</b> & <i>ok</i>' "$dir/import.js"

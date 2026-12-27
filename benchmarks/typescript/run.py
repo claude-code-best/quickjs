@@ -35,7 +35,8 @@ def prepare(root):
     subprocess.run(["npm", "install", "--prefix", ".", "--no-save", "--no-audit",
                     "--no-fund", *(f"{name}@{version}" for name, version in PACKAGES.items())],
                    cwd=root, check=True)
-    # qjs-ts resolves bare imports as files in cwd. Adapt only the npm dependencies.
+    # React ships CommonJS. Give only QuickJS an ESM entry in this disposable
+    # installation. Bun still selects the original package exports.
     vendor = (
         'export {createElement, Fragment, forwardRef} from "react";\n'
         'export {renderToStaticMarkup} from '
@@ -44,6 +45,14 @@ def prepare(root):
     subprocess.run(["./node_modules/.bin/esbuild", "--bundle", "--format=esm",
                     '--define:process.env.NODE_ENV="production"', "--outfile=react"],
                    cwd=root, input=vendor, text=True, check=True)
+    for name, key in (("react", "."), ("react-dom", "./server")):
+        package = root / "node_modules" / name
+        manifest = package / "package.json"
+        data = json.loads(manifest.read_text())
+        data["exports"][key] = {"quickjs": "./quickjs.mjs", **data["exports"][key]}
+        manifest.write_text(json.dumps(data))
+        (package / "quickjs.mjs").write_text('export * from "../../react";\n')
+    # Keep the same vendor bundle available to pre-resolver --baseline builds.
     (root / "react-dom").mkdir()
     (root / "react-dom/server").write_text('export {renderToStaticMarkup} from "react"\n')
     shutil.copyfile(RENDER, root / RENDER.name)

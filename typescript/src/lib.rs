@@ -1,5 +1,6 @@
 //! In-process TS/TSX frontend. Only JavaScript crosses back into QuickJS.
 mod cache;
+mod resolve;
 
 use std::{
     ffi::{CStr, c_char},
@@ -108,6 +109,10 @@ pub unsafe extern "C" fn qjs_ts_transform(
         cache::transform(CStr::from_ptr(filename), slice::from_raw_parts(input, len))
     })
     .unwrap_or_else(|_| Err("internal TypeScript transform failure".into()));
+    output(result)
+}
+
+fn output(result: Result<String, String>) -> Output {
     let error = result.is_err();
     let mut bytes = result.unwrap_or_else(|message| message).into_bytes();
     let len = bytes.len();
@@ -120,7 +125,7 @@ pub unsafe extern "C" fn qjs_ts_transform(
 }
 
 /// # Safety
-/// `output` must be an unmodified result of qjs_ts_transform, freed only once.
+/// `output` must be an unmodified result of a TS frontend operation, freed only once.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn qjs_ts_free(output: Output) {
     let ptr = ptr::slice_from_raw_parts_mut(output.data, output.len + 1);
