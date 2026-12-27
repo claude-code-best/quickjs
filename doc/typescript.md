@@ -99,3 +99,8 @@ requires TypeScript 6 on PATH. It parses the TS and TSX fixtures with
 `--noCheck` and compares the output of `compare.tsx` byte for byte with
 `tsc` output executed by stock `qjs -m`. Benchmarking needs Python 3 and Bun.
 See the [measurements and reproduction guide](../benchmarks/typescript/README.md).
+
+For a complete React SSR example, the [Phosphor benchmark](../benchmarks/typescript/phosphor/README.md)
+runs the original TSX source for all 1,512 icons and checks 9,072 SVGs
+against Bun. It prepares React and React DOM as file-based ES modules for
+QuickJS. The example requires Git and npm during setup.

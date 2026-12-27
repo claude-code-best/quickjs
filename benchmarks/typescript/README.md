@@ -1,5 +1,12 @@
 # TypeScript execution benchmarks
 
+Start with the [Phosphor React SSR benchmark](phosphor/README.md) for a
+real TSX project. It checks every SVG rendered by 1,512 components across
+six weights. The [engine report](ENGINE.md) compares five VM changes with
+the previous baseline and Bun, including precompiled JavaScript controls.
+
+## Small fixtures
+
 Each invocation starts a new process on the same TS or TSX source and measures
 wall time through exit, including stdout capture. The harness runs one engine
 at a time, rotates their order across all permutations and requires exit code
@@ -63,4 +70,4 @@ warmups and 48 samples per engine, the medians were 72.13 ms for stock
 QuickJS, 65.72 ms for direct `qjs-ts` and 17.13 ms for Bun. The control
 contains the emitted source. Both QuickJS paths remained slow on this
 workload even when transpilation was taken out of the timed path.
-Future CPU work should profile QuickJS execution separately from loader costs.
+The [follow-up experiment](ENGINE.md) isolates VM execution and measures the changes.
