@@ -126,7 +126,7 @@ static JSContext *JS_NewCustomContext(JSRuntime *rt)
     if (!ctx)
         return NULL;
 #ifdef CONFIG_TYPESCRIPT
-    js_ts_install_loader(rt);
+    js_ts_install_loader(rt, NULL);
 #endif
     /* system modules */
     js_init_module_std(ctx, "std");
@@ -366,6 +366,9 @@ int main(int argc, char **argv)
     int i, include_count = 0;
     int strip_flags = 0;
     size_t stack_size = 0;
+#ifdef CONFIG_TYPESCRIPT
+    JSMainFile js_entry;
+#endif
 
     /* cannot use getopt because we want to pass the command line to
        the script */
@@ -568,6 +571,12 @@ int main(int argc, char **argv)
         } else {
             const char *filename;
             filename = argv[optind];
+#ifdef CONFIG_TYPESCRIPT
+            if (!js_ts_is_source(filename) && realpath(filename, js_entry.path)) {
+                js_entry.name = filename;
+                js_ts_install_loader(rt, &js_entry);
+            }
+#endif
             if (eval_file(ctx, filename, module, strict))
                 goto fail;
         }

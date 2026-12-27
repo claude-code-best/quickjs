@@ -31,7 +31,10 @@ jobs:
           npm install --no-fund --no-audit --prefix "$RUNNER_TEMP/tools" typescript@6.0.3 bun@1.5.0
           echo "$RUNNER_TEMP/tools/node_modules/.bin" >> "$GITHUB_PATH"
       - name: Check direct execution and compare with tsc
-        run: make -j$(nproc) CONFIG_WERROR=y test-typescript-compat
+        run: |
+          make -j$(nproc) CONFIG_WERROR=y test-typescript-compat
+          ./qjs-ts tests/test_std.js
+          ./qjs-ts tests/test_cyclic_import.js
       - name: Measure process startup through exit
         # Hosted runner timings are informational. Incorrect output fails the job.
         run: |

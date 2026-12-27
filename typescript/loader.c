@@ -40,16 +40,14 @@ static JSValue compile_ts(JSContext *ctx, const char *filename,
 JSValue js_ts_compile_main(JSContext *ctx, const char *filename,
                            const void *buf, size_t len)
 {
-    /* Use the same module key for the entry point and back-edges in cycles. */
-    char *path = realpath(filename, NULL);
-    const char *name = path ? path : filename;
+    char *path;
     JSValue val;
 
-    if (js_ts_is_source(filename))
-        val = compile_ts(ctx, name, buf, len);
-    else
-        val = JS_Eval(ctx, buf, len, name,
-                      JS_EVAL_TYPE_MODULE | JS_EVAL_FLAG_COMPILE_ONLY);
+    if (!js_ts_is_source(filename))
+        return JS_Eval(ctx, buf, len, filename,
+                       JS_EVAL_TYPE_MODULE | JS_EVAL_FLAG_COMPILE_ONLY);
+    path = realpath(filename, NULL);
+    val = compile_ts(ctx, path ? path : filename, buf, len);
     free(path);
     return val;
 }
@@ -67,10 +65,13 @@ static char *normalize(JSContext *ctx, const char *base, const char *name,
         ".ts", ".tsx", ".mts", ".js", ".mjs",
         "/index.ts", "/index.tsx", "/index.mts", "/index.js", "/index.mjs",
     };
+    const JSMainFile *entry = opaque;
     const char *slash;
     char *path, *resolved;
     size_t dir_len = 0, len, i;
 
+    if (entry && !strcmp(base, entry->name))
+        base = entry->path;
     if (name[0] != '/') {
         if (strstart(name, "./", NULL) || strstart(name, "../", NULL)) {
             slash = strrchr(base, '/');
@@ -114,7 +115,8 @@ static char *normalize(JSContext *ctx, const char *base, const char *name,
     resolved = realpath(path, NULL);
     if (resolved) {
         js_free(ctx, path);
-        path = js_strdup(ctx, resolved);
+        path = js_strdup(ctx, entry && !strcmp(resolved, entry->path)
+                         ? entry->name : resolved);
         free(resolved);
     }
     return path;
@@ -162,7 +164,7 @@ static JSModuleDef *load_module(JSContext *ctx, const char *name,
     return m;
 }
 
-void js_ts_install_loader(JSRuntime *rt)
+void js_ts_install_loader(JSRuntime *rt, JSMainFile *entry)
 {
-    JS_SetModuleLoaderFunc2(rt, normalize, load_module, js_module_check_attributes, NULL);
+    JS_SetModuleLoaderFunc2(rt, normalize, load_module, js_module_check_attributes, entry);
 }
