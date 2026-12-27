@@ -18,6 +18,15 @@ static PACKAGES: LazyLock<Resolver> = LazyLock::new(|| {
         extensions: [".js", ".mjs", ".ts", ".tsx", ".mts", ".json"]
             .map(String::from)
             .into(),
+        // Use the same source fallback as relative imports for packages
+        // whose exports point to the future JavaScript output.
+        extension_alias: vec![
+            (
+                ".js".into(),
+                vec![".js".into(), ".ts".into(), ".tsx".into()],
+            ),
+            (".mjs".into(), vec![".mjs".into(), ".mts".into()]),
+        ],
         node_path: false,
         ..ResolveOptions::default()
     })
