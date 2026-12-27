@@ -5,16 +5,8 @@
 #include "quickjs-libc.h"
 #include "loader.h"
 
-/* Matches Output in src/lib.rs. Rust owns both code and diagnostic buffers. */
-typedef struct {
-    char *data;
-    size_t len;
-    bool error;
-} TSOutput;
-
 extern TSOutput qjs_ts_transform(const char *filename, const uint8_t *buf, size_t len);
 extern TSOutput qjs_ts_resolve(const char *base, const char *name);
-extern void qjs_ts_free(TSOutput output);
 extern const char *qjs_jsx_runtime(void);
 
 int js_ts_is_source(const char *filename)

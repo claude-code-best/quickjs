@@ -6,6 +6,15 @@
 #include <stdbool.h>
 #include "quickjs.h"
 
+/* Matches Output in src/lib.rs. Rust owns both code and diagnostic buffers. */
+typedef struct {
+    char *data;
+    size_t len;
+    bool error;
+} TSOutput;
+
+void qjs_ts_free(TSOutput output);
+int js_ts_init_web(JSContext *ctx);
 bool js_ts_enable_cache(const char *dir);
 int js_ts_is_source(const char *filename);
 JSValue js_ts_compile_main(JSContext *ctx, const char *filename,

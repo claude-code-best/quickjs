@@ -2,6 +2,7 @@
 mod cache;
 mod namespace;
 mod resolve;
+mod web;
 
 use std::{
     ffi::{CStr, c_char},

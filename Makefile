@@ -293,13 +293,22 @@ $(OBJDIR)/qjs-ts.o: qjs.c | $(OBJDIR)
 $(OBJDIR)/ts-loader.o: typescript/loader.c | $(OBJDIR)
 	$(CC) $(CFLAGS_OPT) -I. -c -o $@ $<
 
+$(OBJDIR)/ts-web.o: typescript/web.c | $(OBJDIR)
+	$(CC) $(CFLAGS_OPT) -I. -c -o $@ $<
+
+$(OBJDIR)/web.c: typescript/web.js $(QJSC) | $(OBJDIR)
+	$(QJSC) -s -c -m -M qjs:web,web -N qjsc_web -o $@ $<
+
+$(OBJDIR)/web.o: $(OBJDIR)/web.c
+	$(CC) $(CFLAGS_OPT) -I. -c -o $@ $<
+
 # Keep the QuickJS API available to .so modules without exporting the Rust
 # dependency graph. This also lets the ELF linker drop unused sections.
 ifeq ($(shell uname -s),Linux)
 TS_LDFLAGS = -Wl,--exclude-libs,libqjs_typescript.a -Wl,--gc-sections
 endif
 
-qjs-ts: $(OBJDIR)/qjs-ts.o $(OBJDIR)/ts-loader.o $(OBJDIR)/repl.o $(QJS_LIB_OBJS) $(TS_LIB)
+qjs-ts: $(OBJDIR)/qjs-ts.o $(OBJDIR)/ts-loader.o $(OBJDIR)/ts-web.o $(OBJDIR)/web.o $(OBJDIR)/repl.o $(QJS_LIB_OBJS) $(TS_LIB)
 	$(CC) $(LDFLAGS) $(LDEXPORT) $(TS_LDFLAGS) -o $@ $^ $(LIBS)
 
 .PHONY: test-typescript test-typescript-compat

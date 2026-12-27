@@ -45,6 +45,7 @@ check_error "$tmp/entry.ts" bad.tsx
 check_error "$tmp/throw.ts" throw.ts
 
 check 'namespace ok' "$dir/namespace.ts"
+check 'web ok' "$dir/web.ts"
 check 'automatic ok' "$dir/automatic.tsx"
 check '["<b>42</b>","Two",true]' "$dir/compare.tsx"
 
