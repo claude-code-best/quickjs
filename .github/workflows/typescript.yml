@@ -1,0 +1,48 @@
+name: TypeScript execution
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'typescript/**'
+      - 'tests/typescript/**'
+      - 'benchmarks/typescript/**'
+      - 'Makefile'
+      - 'qjs.c'
+      - 'quickjs*.c'
+      - 'quickjs*.h'
+      - '.github/workflows/typescript.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Install reference tools
+        run: |
+          rustup toolchain install stable --profile minimal
+          echo "RUSTUP_TOOLCHAIN=stable" >> "$GITHUB_ENV"
+          npm install --no-fund --no-audit --prefix "$RUNNER_TEMP/tools" typescript@6.0.3 bun@1.5.0
+          echo "$RUNNER_TEMP/tools/node_modules/.bin" >> "$GITHUB_PATH"
+      - name: Check direct execution and compare with tsc
+        run: make -j$(nproc) CONFIG_WERROR=y test-typescript-compat
+      - name: Measure process startup through exit
+        # Hosted runner timings are informational. Incorrect output fails the job.
+        run: |
+          bun --version
+          python3 benchmarks/typescript/run.py --cache --warmup 3 --runs 24 > timings.txt
+          cat timings.txt
+          {
+            echo '### End-to-end execution (milliseconds)'
+            echo 'Cached mode reuses generated JS only for inputs of at least 4 KiB.'
+            echo
+            echo '```'
+            cat timings.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
