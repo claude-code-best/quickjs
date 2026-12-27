@@ -22,17 +22,17 @@ fn url_op(request: &[u8]) -> Result<String, String> {
     // Invalid component assignments leave the URL unchanged. Assigning href
     // goes through the normal parser instead, and throws on invalid input.
     if let Some(s) = value.as_deref() {
-        let _ = match op.as_str() {
-            "protocol" => q::set_protocol(&mut url, s),
-            "username" => q::set_username(&mut url, s),
-            "password" => q::set_password(&mut url, s),
-            "host" => q::set_host(&mut url, s),
-            "hostname" => q::set_hostname(&mut url, s),
-            "port" => q::set_port(&mut url, s),
-            "pathname" => Ok(q::set_pathname(&mut url, s)),
-            "search" => Ok(q::set_search(&mut url, s)),
-            "hash" => Ok(q::set_hash(&mut url, s)),
-            _ => Ok(()),
+        match op.as_str() {
+            "protocol" => q::set_protocol(&mut url, s).unwrap_or(()),
+            "username" => q::set_username(&mut url, s).unwrap_or(()),
+            "password" => q::set_password(&mut url, s).unwrap_or(()),
+            "host" => q::set_host(&mut url, s).unwrap_or(()),
+            "hostname" => q::set_hostname(&mut url, s).unwrap_or(()),
+            "port" => q::set_port(&mut url, s).unwrap_or(()),
+            "pathname" => q::set_pathname(&mut url, s),
+            "search" => q::set_search(&mut url, s),
+            "hash" => q::set_hash(&mut url, s),
+            _ => (),
         };
     }
     Ok(serde_json::json!({
