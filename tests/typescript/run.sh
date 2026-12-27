@@ -45,6 +45,10 @@ check_error "$tmp/throw.ts" throw.ts
 check 'automatic ok' "$dir/automatic.tsx"
 check '["<b>42</b>","Two",true]' "$dir/compare.tsx"
 
+echo 'export const name: string = "dotted";' >"$tmp/file.test.ts"
+echo 'import {name} from "./file.test"; console.log(name);' >"$tmp/dotted.ts"
+check dotted "$tmp/dotted.ts"
+
 mkdir "$tmp/lib"
 echo 'export const n: number = 42;' >"$tmp/lib/index.mts"
 echo 'export const n: number = -1;' >"$tmp/local.ts"

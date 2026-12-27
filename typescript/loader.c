@@ -72,12 +72,14 @@ static char *normalize(JSContext *ctx, const char *base, const char *name,
     size_t dir_len = 0, len, i;
 
     if (name[0] != '/') {
-        /* Leave built-ins and other bare specifiers to QuickJS. */
-        if (!strstart(name, "./", NULL) && !strstart(name, "../", NULL))
+        if (strstart(name, "./", NULL) || strstart(name, "../", NULL)) {
+            slash = strrchr(base, '/');
+            if (slash)
+                dir_len = slash + 1 - base;
+        } else if (!js_ts_is_source(name)) {
+            /* Leave built-ins and bare non-TS specifiers to QuickJS. */
             return js_strdup(ctx, name);
-        slash = strrchr(base, '/');
-        if (slash)
-            dir_len = slash + 1 - base;
+        }
     }
     len = dir_len + strlen(name);
     path = js_malloc(ctx, len + sizeof("/index.tsx"));
@@ -87,8 +89,7 @@ static char *normalize(JSContext *ctx, const char *base, const char *name,
     strcpy(path + dir_len, name);
 
     /* Resolve before the engine looks in its module table. Exact files win. */
-    if (!is_file(path)) {
-        slash = strrchr(name, '/');
+    if (!js_ts_is_source(name) && !is_file(path)) {
         if (has_suffix(name, ".js")) {
             strcpy(path + len - 3, ".ts");
             if (!is_file(path)) {
@@ -100,7 +101,7 @@ static char *normalize(JSContext *ctx, const char *base, const char *name,
             strcpy(path + len - 4, ".mts");
             if (!is_file(path))
                 strcpy(path + len - 4, ".mjs");
-        } else if (!strchr(slash ? slash + 1 : name, '.')) {
+        } else if (!has_suffix(name, ".so") && !has_suffix(name, ".json")) {
             for (i = 0; i < countof(suffixes); i++) {
                 strcpy(path + len, suffixes[i]);
                 if (is_file(path))
@@ -152,7 +153,7 @@ static JSModuleDef *load_module(JSContext *ctx, const char *name,
     }
     if (JS_IsException(val))
         return NULL;
-    if (js_module_set_import_meta(ctx, val, TRUE, FALSE) < 0) {
+    if (js_module_set_import_meta(ctx, val, name[0] != '/', FALSE) < 0) {
         JS_FreeValue(ctx, val);
         return NULL;
     }

@@ -7,12 +7,12 @@ use std::{
 };
 
 use oxc_allocator::Allocator;
-use oxc_codegen::Codegen;
+use oxc_codegen::{Codegen, CodegenOptions, CommentOptions};
 use oxc_diagnostics::Diagnostics;
-use oxc_parser::Source;
+use oxc_parser::Parser;
 use oxc_semantic::SemanticBuilder;
 use oxc_span::{GetSpan, SourceType};
-use oxc_transformer::{JsxRuntime, TransformOptions, Transformer};
+use oxc_transformer::{JsxOptions, JsxRuntime, TransformOptions, Transformer};
 
 fn check(diagnostics: &Diagnostics, source: &str) -> Result<(), String> {
     if let Some(error) = diagnostics.errors().next() {
@@ -39,7 +39,8 @@ fn transform(filename: &CStr, input: &[u8]) -> Result<String, String> {
     }
     let source = str::from_utf8(input).map_err(|_| "invalid UTF-8 source")?;
     let arena = Allocator::default();
-    let parsed = Source::from_str(source, source_type, &arena).parse();
+    // Borrow the file buffer directly for the duration of the transform.
+    let parsed = Parser::new(&arena, source, source_type).parse();
     check(&parsed.diagnostics, source)?;
     let mut program = parsed.program;
 
@@ -70,11 +71,19 @@ fn transform(filename: &CStr, input: &[u8]) -> Result<String, String> {
                 }
             }
         }
+    } else {
+        options.jsx = JsxOptions::disable();
     }
     let transformed = Transformer::new(&arena, path, &options)
         .build_with_scoping(bound.semantic.into_scoping(), &mut program);
     check(&transformed.diagnostics, source)?;
-    Ok(Codegen::new().build(&program).code)
+    // Comments (including JSX purity annotations) have served their purpose.
+    // Preserve line breaks in the emitted code for readable runtime stacks.
+    let codegen = CodegenOptions {
+        comments: CommentOptions::disabled(),
+        ..Default::default()
+    };
+    Ok(Codegen::new().with_options(codegen).build(&program).code)
 }
 
 #[repr(C)]
