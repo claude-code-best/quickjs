@@ -18490,6 +18490,24 @@ typedef enum {
 #define FUNC_RET_YIELD_STAR    2
 #define FUNC_RET_INITIAL_YIELD 3
 
+/* Ordinary calls from bytecode have no constructor or copy-argv flags.
+   Avoid entering the interpreter recursively just to dispatch a C function.
+   Poll here only when bypassing JS_CallInternal. */
+static force_inline JSValue js_call_from_bytecode(JSContext *ctx,
+                                                 JSValueConst func_obj,
+                                                 JSValueConst this_obj,
+                                                 int argc, JSValue *argv)
+{
+    if (JS_IsObject(func_obj) &&
+        JS_VALUE_GET_OBJ(func_obj)->class_id == JS_CLASS_C_FUNCTION) {
+        if (unlikely(js_poll_interrupts(ctx)))
+            return JS_EXCEPTION;
+        return js_call_c_function(ctx, func_obj, this_obj, argc,
+                                  (JSValueConst *)argv, 0);
+    }
+    return JS_CallInternal(ctx, func_obj, this_obj, JS_UNDEFINED, argc, argv, 0);
+}
+
 #ifdef OPCODE_ASM_LABEL
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wunused-label"
@@ -18941,8 +18959,8 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
             has_call_argc:
                 call_argv = sp - call_argc;
                 sf->cur_pc = pc;
-                ret_val = JS_CallInternal(ctx, call_argv[-1], JS_UNDEFINED,
-                                          JS_UNDEFINED, call_argc, call_argv, 0);
+                ret_val = js_call_from_bytecode(ctx, call_argv[-1], JS_UNDEFINED,
+                                                call_argc, call_argv);
                 if (unlikely(JS_IsException(ret_val)))
                     goto exception;
                 if (opcode == OP_tail_call)
@@ -18977,8 +18995,8 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 pc += 2;
                 call_argv = sp - call_argc;
                 sf->cur_pc = pc;
-                ret_val = JS_CallInternal(ctx, call_argv[-1], call_argv[-2],
-                                          JS_UNDEFINED, call_argc, call_argv, 0);
+                ret_val = js_call_from_bytecode(ctx, call_argv[-1], call_argv[-2],
+                                                call_argc, call_argv);
                 if (unlikely(JS_IsException(ret_val)))
                     goto exception;
                 if (opcode == OP_tail_call_method)
