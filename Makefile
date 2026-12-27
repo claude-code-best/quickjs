@@ -304,6 +304,10 @@ TSC ?= tsc
 test-typescript-compat: qjs-ts qjs
 	TSC="$(TSC)" sh tests/typescript/run.sh ./qjs-ts
 
+.PHONY: bench-typescript
+bench-typescript: qjs-ts
+	python3 benchmarks/typescript/run.py $(BENCH_ARGS)
+
 qjs-debug$(EXE): $(patsubst %.o, %.debug.o, $(QJS_OBJS))
 	$(CC) $(LDFLAGS) -o $@ $^ $(LIBS)
 
