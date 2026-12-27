@@ -13843,10 +13843,20 @@ static int JS_ToInt32Free(JSContext *ctx, int32_t *pres, JSValue val)
             u.d = d;
             /* we avoid doing fmod(x, 2^32) */
             e = (u.u64 >> 52) & 0x7ff;
+#ifdef JS_PTR64
+            /* In particular, uint32 values above INT32_MAX are stored as
+               doubles. Truncate in range, then take the low word. */
+            if (likely(e <= (1023 + 62))) {
+                ret = (int32_t)(int64_t)d;
+                break;
+            }
+#else
             if (likely(e <= (1023 + 30))) {
-                /* fast case */
                 ret = (int32_t)d;
-            } else if (e <= (1023 + 30 + 53)) {
+                break;
+            }
+#endif
+            if (e <= (1023 + 30 + 53)) {
                 uint64_t v;
                 /* remainder modulo 2^32 */
                 v = (u.u64 & (((uint64_t)1 << 52) - 1)) | ((uint64_t)1 << 52);
@@ -13874,6 +13884,10 @@ static int JS_ToInt32Free(JSContext *ctx, int32_t *pres, JSValue val)
 
 int JS_ToInt32(JSContext *ctx, int32_t *pres, JSValueConst val)
 {
+    if (likely(JS_VALUE_GET_TAG(val) == JS_TAG_INT)) {
+        *pres = JS_VALUE_GET_INT(val);
+        return 0;
+    }
     return JS_ToInt32Free(ctx, pres, JS_DupValue(ctx, val));
 }
 
