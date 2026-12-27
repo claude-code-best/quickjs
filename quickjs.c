@@ -31616,7 +31616,10 @@ typedef struct ExportedNameEntry {
     JSAtom export_name;
     ExportedNameEntryEnum export_type;
     union {
-        JSExportEntry *me; /* using when the list is built */
+        struct {
+            JSModuleDef *module;
+            JSExportEntry *me;
+        } local; /* unique local export while collecting names */
         JSVarRef *var_ref; /* EXPORTED_NAME_NORMAL */
     } u;
 } ExportedNameEntry;
@@ -31670,14 +31673,14 @@ static __exception int get_exported_names(JSContext *ctx,
                 return -1;
             en = &s->exported_names[s->exported_names_count++];
             en->export_name = me->export_name;
-            /* avoid a second lookup for simple module exports */
-            if (from_star || me->export_type != JS_EXPORT_TYPE_LOCAL)
-                en->u.me = NULL;
-            else
-                en->u.me = me;
+            /* A unique local export resolves to its defining module even
+               through export *. Keep the owner for not-yet-linked bindings. */
+            en->u.local.module = m;
+            en->u.local.me = me->export_type == JS_EXPORT_TYPE_LOCAL ? me : NULL;
         } else {
+            /* Resolve shadowing, ambiguity and aliases in the usual way. */
             en = &s->exported_names[j];
-            en->u.me = NULL;
+            en->u.local.me = NULL;
         }
     }
     for(i = 0; i < m->star_export_entries_count; i++) {
@@ -31778,9 +31781,9 @@ static JSValue js_build_module_ns(JSContext *ctx, JSModuleDef *m)
         JSExportEntry *res_me;
         JSModuleDef *res_m;
 
-        if (en->u.me) {
-            res_me = en->u.me; /* fast case: no resolution needed */
-            res_m = m;
+        if (en->u.local.me) {
+            res_me = en->u.local.me;
+            res_m = en->u.local.module;
             res = JS_RESOLVE_RES_FOUND;
         } else {
             res = js_resolve_export(ctx, &res_m, &res_me, m,

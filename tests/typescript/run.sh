@@ -101,6 +101,36 @@ if "$qjs" --ts-cache "$tmp/cache" "$dir/automatic.tsx" >"$tmp/out" 2>"$tmp/err";
 fi
 grep -Fq '0700' "$tmp/err"
 
+# A namespace may see a still-linking owner through export *, even in a
+# diamond. Keep live bindings, ambiguous omissions and explicit overrides.
+cat >"$tmp/owner.ts" <<'JS'
+import * as ns from "./barrel.ts";
+export default 10;
+export let value: number = 40;
+export const conflict = 1, shadow = 2;
+export function read() { return ns.value; }
+export function bump() { value++; }
+JS
+cat >"$tmp/other.ts" <<'JS'
+export * from "./owner.ts";
+export const conflict = 3, shadow = 4;
+JS
+cat >"$tmp/barrel.ts" <<'JS'
+export * from "./owner.ts";
+export * from "./other.ts";
+export const shadow = 5;
+export { value as alias } from "./owner.ts";
+export * as nested from "./owner.ts";
+JS
+cat >"$tmp/namespace.ts" <<'JS'
+import * as ns from "./barrel.ts";
+const before = ns.read();
+ns.bump();
+console.log(before, ns.read(), ns.value, ns.alias, ns.nested.value, ns.shadow,
+            "default" in ns, "conflict" in ns);
+JS
+check '40 41 41 41 41 5 false false' "$tmp/namespace.ts"
+
 # Optional reference compiler. No tsc or JS host is needed by the runtime.
 if [ -n "${TSC:-}" ]; then
     "$TSC" --version | grep '^Version 6\.'
