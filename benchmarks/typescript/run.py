@@ -1,11 +1,5 @@
 #!/usr/bin/env python3
-"""Compare direct TS/TSX execution. Every sample includes process startup and exit.
-
-Run from the repository root after building qjs-ts:
-    python3 benchmarks/typescript/run.py --bun bun --json results.json
-Add --baseline PATH to measure a previous qjs-ts binary in the same rounds.
-"""
-
+"""Time direct TS/TSX execution against Bun with checked output on every run."""
 import argparse
 import hashlib
 import itertools
@@ -19,6 +13,54 @@ import subprocess
 import tempfile
 import time
 from pathlib import Path
+
+
+UPSTREAM = "https://github.com/phosphor-icons/react.git"
+REVISION = "81ac06f9bf4b4dedf9b8fead0a1ebd47c41d67ef"
+PACKAGES = {"react": "19.1.0", "react-dom": "19.1.0", "scheduler": "0.26.0", "esbuild": "0.28.2"}
+RENDER = Path(__file__).with_name("render.tsx")
+# Bun 1.5.0 with the pinned dependencies, including the final newline.
+GOLDEN = "029bc46707871191c2dc065082fe5b20e67ddd9e7be5e74dc3a7acb17626635b"
+
+
+def prepare(root):
+    root.mkdir(parents=True, exist_ok=True)
+    if any(root.iterdir()):
+        raise SystemExit("Choose an empty --phosphor for preparation")
+    subprocess.run(["git", "init", "-q", "phosphor"], cwd=root, check=True)
+    subprocess.run(["git", "fetch", "--depth=1", UPSTREAM, REVISION],
+                   cwd=root / "phosphor", check=True)
+    subprocess.run(["git", "checkout", "-q", "--detach", REVISION],
+                   cwd=root / "phosphor", check=True)
+    subprocess.run(["npm", "install", "--prefix", ".", "--no-save", "--no-audit",
+                    "--no-fund", *(f"{name}@{version}" for name, version in PACKAGES.items())],
+                   cwd=root, check=True)
+    # qjs-ts resolves bare imports as files in cwd. Adapt only the npm dependencies.
+    vendor = (
+        'export {createElement, Fragment, forwardRef} from "react";\n'
+        'export {renderToStaticMarkup} from '
+        '"./node_modules/react-dom/cjs/react-dom-server-legacy.browser.production.js";\n'
+    )
+    subprocess.run(["./node_modules/.bin/esbuild", "--bundle", "--format=esm",
+                    '--define:process.env.NODE_ENV="production"', "--outfile=react"],
+                   cwd=root, input=vendor, text=True, check=True)
+    (root / "react-dom").mkdir()
+    (root / "react-dom/server").write_text('export {renderToStaticMarkup} from "react"\n')
+    shutil.copyfile(RENDER, root / RENDER.name)
+
+
+def verify(root):
+    def git(*args):
+        return subprocess.check_output(["git", *args], cwd=root / "phosphor", text=True).strip()
+
+    if git("rev-parse", "HEAD") != REVISION or git("status", "--porcelain", "--", "src"):
+        raise SystemExit("Expected the unmodified pinned Phosphor source")
+    for name, version in PACKAGES.items():
+        package = root / "node_modules" / name / "package.json"
+        if json.loads(package.read_text())["version"] != version:
+            raise SystemExit(f"Expected {name}@{version}")
+    if (root / RENDER.name).read_bytes() != RENDER.read_bytes():
+        raise SystemExit("Stale render.tsx in --phosphor")
 
 
 def fixtures(root):
@@ -69,72 +111,68 @@ console.log(x);
 """, 366300225)
 
 
-def sample(binary, source, expected, flags):
+def sample(binary, source, flags, expected_sha, env):
     start = time.perf_counter_ns()
     run = subprocess.run([binary, *flags, source.name], cwd=source.parent, capture_output=True,
-                         timeout=30)
+                         timeout=180, env=env)
     elapsed = time.perf_counter_ns() - start
-    if run.returncode or run.stdout != expected:
+    actual = hashlib.sha256(run.stdout).hexdigest()
+    if run.returncode or actual != expected_sha:
         raise SystemExit(f"{binary} {source.name} exited {run.returncode}, "
-                         f"expected {expected[:120]!r}, got {run.stdout[:120]!r}\n"
-                         + run.stderr.decode(errors="replace"))
+                         f"expected SHA-256 {expected_sha}, got {actual}\n"
+                         + run.stderr.decode(errors="replace")[:2000])
     return elapsed / 1_000_000
 
 
 def executable(name):
     path = shutil.which(name)
     if not path:
-        raise argparse.ArgumentTypeError(f"executable not found: {name}")
+        raise SystemExit(f"Executable not found: {name}")
     return Path(path).absolute()
-
-
-def describe(label, binary):
-    # QuickJS --help prints the version but exits with status 1.
-    flag = "--version" if label == "bun" else "--help"
-    info = subprocess.run([binary, flag], capture_output=True, text=True)
-    digest = hashlib.sha256()
-    with binary.open("rb") as handle:
-        for chunk in iter(lambda: handle.read(1 << 20), b""):
-            digest.update(chunk)
-    return {"version": info.stdout.splitlines()[0] if info.stdout else None,
-            "sha256": digest.hexdigest()}
-
-
-def cpu_model():
-    if Path("/proc/cpuinfo").is_file():
-        with open("/proc/cpuinfo") as handle:
-            for line in handle:
-                if line.startswith("model name"):
-                    return line.partition(":")[2].strip()
-    return platform.processor()
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--qjs", type=executable, default="./qjs-ts")
-    parser.add_argument("--baseline", type=executable, help="previous QuickJS binary")
-    parser.add_argument("--bun", type=executable, default="bun")
+    parser.add_argument("--phosphor", type=Path, metavar="DIR",
+                        help="run the Phosphor SSR catalog instead of the small fixtures")
+    parser.add_argument("--prepare", action="store_true",
+                        help="install Phosphor into an empty --phosphor directory and exit")
+    parser.add_argument("--qjs", default="./qjs-ts")
+    parser.add_argument("--baseline", help="previous QuickJS binary")
+    parser.add_argument("--bun", default="bun")
     parser.add_argument("--cache", action="store_true",
                         help="also measure qjs-ts with an initially empty --ts-cache directory")
     parser.add_argument("--warmup", type=int, default=5)
     parser.add_argument("--runs", type=int, default=30)
     parser.add_argument("--json", type=Path, help="save metadata and all samples in milliseconds")
     args = parser.parse_args()
+    if args.prepare:
+        if not args.phosphor:
+            parser.error("--prepare requires --phosphor DIR")
+        prepare(args.phosphor.resolve())
+        return
+    if args.phosphor:
+        if not (args.phosphor / RENDER.name).is_file():
+            parser.error("use --prepare --phosphor DIR before measuring")
+        verify(args.phosphor)
     if args.warmup < 0 or args.runs < 1:
         parser.error("need --warmup >= 0 and --runs >= 1")
 
-    engines = {"qjs": args.qjs, "bun": args.bun}
+    engines = {"qjs": executable(args.qjs), "bun": executable(args.bun)}
     if args.baseline:
-        engines["baseline"] = args.baseline
+        engines["baseline"] = executable(args.baseline)
     if args.cache:
-        engines["cached"] = args.qjs
-    report = {
-        "platform": platform.platform(), "cpu": cpu_model(), "python": platform.python_version(),
-        "runs": args.runs, "warmup": args.warmup,
-        "cpu_affinity": sorted(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else None,
-        "engines": {k: describe(k, v) for k, v in engines.items()},
-        "cases": {},
-    }
+        engines["cached"] = engines["qjs"]
+    report = {"platform": platform.platform(), "runs": args.runs, "warmup": args.warmup,
+              "engines": {}, "cases": {}}
+    if args.json:
+        for label, binary in engines.items():
+            flag = "--version" if label == "bun" else "--help"
+            version = subprocess.run([binary, flag], capture_output=True, text=True).stdout
+            report["engines"][label] = {"version": version.splitlines()[0] if version else None,
+                                        "sha256": hashlib.sha256(binary.read_bytes()).hexdigest()}
+    if args.phosphor:
+        report.update(phosphor=REVISION, packages=PACKAGES)
     print(f"{'fixture':<15} {'engine':<11} {'median ms':>10} {'p95 ms':>10}")
     labels = list(engines)
     # Rotate each ordering of the other engines so short runs are balanced too.
@@ -143,20 +181,29 @@ def main():
         order = (labels[0], *rest)
         orders.extend(order[i:] + order[:i] for i in range(len(order)))
     with tempfile.TemporaryDirectory() as directory:
+        root = Path(directory)
+        flags = {}
+        env = None
         if args.cache:
-            (Path(directory) / "cache").mkdir(mode=0o700)
-            report["engines"]["cached"]["flags"] = ["--ts-cache", "cache"]
-        for source, expected in fixtures(Path(directory)):
+            (root / "cache").mkdir(mode=0o700)
+            flags["cached"] = ["--ts-cache", str(root / "cache")]
+        if args.phosphor:
+            env = dict(os.environ, NODE_ENV="production")
+            flags["bun"] = ["--no-install"]
+            cases = [(args.phosphor / RENDER.name, GOLDEN)]
+        else:
+            cases = ((source, hashlib.sha256(expected).hexdigest())
+                     for source, expected in fixtures(root))
+        for source, expected_sha in cases:
             samples = {k: [] for k in labels}
             for i in range(-args.warmup, args.runs):
                 # Each engine has every position and predecessor equally often
                 # over a full permutation cycle.
                 for label in orders[i % len(orders)]:
-                    flags = report["engines"][label].get("flags", [])
-                    elapsed = sample(engines[label], source, expected, flags)
+                    elapsed = sample(engines[label], source, flags.get(label, []), expected_sha, env)
                     if i >= 0:
                         samples[label].append(elapsed)
-            case = report["cases"][source.name] = {}
+            case = report["cases"][source.name] = {"stdout_sha256": expected_sha}
             for label, times in samples.items():
                 median = statistics.median(times)
                 p95 = sorted(times)[math.ceil(len(times) * 0.95) - 1]

@@ -15,28 +15,6 @@ make -j4 qjs-ts
 The examples print `ts ok` and `automatic ok`. The existing `make qjs`,
 `qjsc` and `libquickjs.a` targets keep their C-only build.
 
-## A small program
-
-Save the following as `answer.ts`.
-
-```ts
-export const twice = (n: number): number => n * 2;
-if (import.meta.main) console.log(twice(21));
-```
-
-Save this next to it as `view.tsx`.
-
-```tsx
-import { twice } from "./answer.ts";
-const view = <strong>{twice(21)}</strong>;
-console.log(view.type, view.props.children);
-```
-
-```sh
-./qjs-ts answer.ts    # 42
-./qjs-ts view.tsx     # strong 42
-```
-
 ## Execution model
 
 - Files ending in `.ts`, `.mts` and `.tsx` run as ES modules. This covers
@@ -86,21 +64,27 @@ Changed or damaged entries are recompiled and replaced atomically. Each path
 uses one file. Inputs smaller than 4096 bytes bypass the cache. Delete the
 directory to discard it. The cache stores no QuickJS bytecode.
 
-## Validation
+## Tests and benchmarks
 
 ```sh
 make test-typescript
 make test-typescript-compat TSC=tsc
-make bench-typescript BENCH_ARGS="--bun bun --cache --json results.json"
+make bench-typescript BENCH_ARGS="--cache"
 ```
 
-The first suite needs a POSIX shell and standard utilities. The second also
-requires TypeScript 6 on PATH. It parses the TS and TSX fixtures with
-`--noCheck` and compares the output of `compare.tsx` byte for byte with
-`tsc` output executed by stock `qjs -m`. Benchmarking needs Python 3 and Bun.
-See the [measurements and reproduction guide](../benchmarks/typescript/README.md).
+The compatibility test compares direct TSX execution with TypeScript 6
+`--noCheck` output run by stock QuickJS. The benchmarks require Python 3
+and Bun. They check stdout on every run, rotate engine order and measure
+from process start through exit. Use `--baseline PATH` to include an older
+qjs-ts binary or `--json PATH` to save samples.
 
-For a complete React SSR example, the [Phosphor benchmark](../benchmarks/typescript/phosphor/README.md)
-runs the original TSX source for all 1,512 icons and checks 9,072 SVGs
-against Bun. It prepares React and React DOM as file-based ES modules for
-QuickJS. The example requires Git and npm during setup.
+For the [Phosphor React](https://github.com/phosphor-icons/react/tree/81ac06f9bf4b4dedf9b8fead0a1ebd47c41d67ef)
+SSR benchmark, prepare an empty directory once with Git and npm.
+Bun loads the npm packages directly. QuickJS uses the same React and
+React DOM versions bundled as ES modules. Both run the unmodified TSX
+source and must match the reference output for 1,512 icons in six weights.
+
+```sh
+python3 benchmarks/typescript/run.py --prepare --phosphor ../phosphor-work
+python3 benchmarks/typescript/run.py --phosphor ../phosphor-work --warmup 1 --runs 6
+```

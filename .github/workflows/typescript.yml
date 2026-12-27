@@ -37,30 +37,17 @@ jobs:
           ./qjs-ts tests/test_std.js
           ./qjs-ts tests/test_cyclic_import.js
           ./qjs-ts tests/test_numeric_execution.js
-      - name: Render the Phosphor React SSR catalog with QuickJS and Bun
+      - name: Check Phosphor SSR and benchmark against Bun
+        shell: bash
         run: |
           work="$RUNNER_TEMP/phosphor"
-          python3 benchmarks/typescript/phosphor/run.py --prepare --workdir "$work"
-          python3 benchmarks/typescript/phosphor/run.py --workdir "$work" --runs 3 > phosphor.txt
-          cat phosphor.txt
-          {
-            echo '### Phosphor React SSR (9,072 SVGs)'
-            echo
-            echo '```'
-            cat phosphor.txt
-            echo '```'
-          } >> "$GITHUB_STEP_SUMMARY"
-      - name: Measure process startup through exit
-        # Hosted runner timings are informational. Incorrect output fails the job.
-        run: |
+          bench=benchmarks/typescript/run.py
+          python3 "$bench" --prepare --phosphor "$work"
+          exec > >(tee -a "$GITHUB_STEP_SUMMARY")
+          echo '### Phosphor React SSR (9,072 SVGs) and direct execution'
+          echo
+          echo '```'
           bun --version
-          python3 benchmarks/typescript/run.py --cache --warmup 3 --runs 24 > timings.txt
-          cat timings.txt
-          {
-            echo '### End-to-end execution (milliseconds)'
-            echo 'Cached mode reuses generated JS only for inputs of at least 4 KiB.'
-            echo
-            echo '```'
-            cat timings.txt
-            echo '```'
-          } >> "$GITHUB_STEP_SUMMARY"
+          python3 "$bench" --phosphor "$work" --warmup 1 --runs 3
+          python3 "$bench" --cache --warmup 3 --runs 24
+          echo '```'
