@@ -1,0 +1,18 @@
+[package]
+name = "qjs_typescript"
+version = "0.1.0"
+edition = "2024"
+publish = false
+license = "MIT"
+
+[lib]
+crate-type = ["staticlib"]
+
+[dependencies]
+oxc_allocator = "0.164.0"
+oxc_codegen = "0.164.0"
+oxc_diagnostics = "0.164.0"
+oxc_parser = "0.164.0"
+oxc_semantic = "0.164.0"
+oxc_span = "0.164.0"
+oxc_transformer = "0.164.0"

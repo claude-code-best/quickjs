@@ -280,6 +280,22 @@ $(OBJDIR):
 qjs$(EXE): $(QJS_OBJS)
 	$(CC) $(LDFLAGS) $(LDEXPORT) -o $@ $^ $(LIBS)
 
+# Optional native TypeScript CLI. Keep Cargo out of the default C build.
+CARGO ?= cargo
+TS_LIB = $(OBJDIR)/ts/release/libqjs_typescript.a
+
+$(TS_LIB): typescript/Cargo.toml typescript/Cargo.lock $(wildcard typescript/src/*.rs) | $(OBJDIR)
+	+$(CARGO) build --locked --release --manifest-path typescript/Cargo.toml --target-dir $(OBJDIR)/ts
+
+$(OBJDIR)/qjs-ts.o: qjs.c | $(OBJDIR)
+	$(CC) $(CFLAGS_OPT) -I. -DCONFIG_TYPESCRIPT -c -o $@ $<
+
+$(OBJDIR)/ts-loader.o: typescript/loader.c | $(OBJDIR)
+	$(CC) $(CFLAGS_OPT) -I. -c -o $@ $<
+
+qjs-ts: $(OBJDIR)/qjs-ts.o $(OBJDIR)/ts-loader.o $(OBJDIR)/repl.o $(QJS_LIB_OBJS) $(TS_LIB)
+	$(CC) $(LDFLAGS) $(LDEXPORT) -o $@ $^ $(LIBS)
+
 qjs-debug$(EXE): $(patsubst %.o, %.debug.o, $(QJS_OBJS))
 	$(CC) $(LDFLAGS) -o $@ $^ $(LIBS)
 
@@ -380,7 +396,7 @@ unicode_gen: $(OBJDIR)/unicode_gen.host.o $(OBJDIR)/cutils.host.o libunicode.c u
 	$(HOST_CC) $(LDFLAGS) $(CFLAGS) -o $@ $(OBJDIR)/unicode_gen.host.o $(OBJDIR)/cutils.host.o
 
 clean:
-	rm -f repl.c out.c
+	rm -f repl.c out.c qjs-ts
 	rm -f *.a *.o *.d *~ unicode_gen regexp_test fuzz_eval fuzz_compile fuzz_regexp $(PROGS)
 	rm -f hello.c test_fib.c
 	rm -f examples/*.so tests/*.so
