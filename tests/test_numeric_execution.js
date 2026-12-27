@@ -38,6 +38,28 @@ function test_words()
     assertThrows(TypeError, () => new Math.imul(6, 7));
 }
 
+function test_add_word()
+{
+    function unsigned(a, b) { return (a + b) >>> 0; }
+    function signed(a, b) { return (a + b) | 0; }
+    const values = [-2147483648, -1, 0, 1, 2147483647, 4294967295, 0.5, "2", NaN];
+    for (const a of values) {
+        for (const b of values) {
+            const sum = a + b;
+            assert(unsigned(a, b), sum >>> 0);
+            assert(signed(a, b), sum | 0);
+        }
+    }
+    assertThrows(TypeError, () => unsigned(1n, 2n));
+    assertThrows(TypeError, () => signed(1n, 2n));
+    assertThrows(TypeError, () => unsigned(Symbol(), 1));
+    let log = "";
+    const a = { valueOf() { log += "a"; return 1; } };
+    const b = { valueOf() { log += "b"; return 2; } };
+    assert(unsigned(a, b), 3);
+    assert(log, "ab");
+}
+
 function test_coercion()
 {
     let log = "";
@@ -115,6 +137,7 @@ function test_checked_updates()
     assert(--n, 0x7fffffff);
 }
 
+test_add_word();
 test_checked_updates();
 test_words();
 test_coercion();

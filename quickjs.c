@@ -20593,6 +20593,20 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 op2 = sp[-1];
                 if (likely(JS_VALUE_IS_BOTH_INT(op1, op2))) {
                     int64_t r;
+#if SHORT_OPCODES
+                    /* The sum of two int32 values is exact. For (a+b) >>> 0
+                       and (a+b) | 0, keep only its low word and avoid boxing
+                       an overflowing sum as a double just to convert it back. */
+                    if (pc[0] == OP_push_0 && (pc[1] == OP_shr || pc[1] == OP_or)) {
+                        uint32_t sum = (uint32_t)JS_VALUE_GET_INT(op1) +
+                                       (uint32_t)JS_VALUE_GET_INT(op2);
+                        sp[-2] = pc[1] == OP_shr ? JS_NewUint32(ctx, sum) :
+                            JS_NewInt32(ctx, (int32_t)sum);
+                        pc += 2;
+                        sp--;
+                        BREAK;
+                    }
+#endif
                     r = (int64_t)JS_VALUE_GET_INT(op1) + JS_VALUE_GET_INT(op2);
                     if (unlikely((int)r != r)) {
                         sp[-2] = __JS_NewFloat64(ctx, (double)r);
