@@ -1,5 +1,6 @@
 // Web primitives for qjs-ts. Compiled to bytecode by the matching host qjsc.
 import { encode, decode, urlOp } from "qjs:web";
+import { setTimeout as schedule, clearTimeout as cancel } from "os";
 
 const usv = value => ("" + value).toWellFormed();
 const empty = new Uint8Array();
@@ -292,3 +293,86 @@ class File extends Blob {
 }
 
 install({ Blob, File });
+
+const timers = new Map();
+function timer(repeat, callback, delay, args) {
+    if (typeof callback !== "function") throw new TypeError("Expected a callback");
+    delay = +delay;
+    if (!(delay > 0 && delay <= 0x7fffffff)) delay = 0;
+    function run() {
+        if (!repeat) timers.delete(id);
+        try { callback(...args); }
+        catch (err) { timers.delete(id); throw err; }
+        // Keep a stable handle across ticks. The callback can clear itself.
+        if (repeat && timers.has(id)) timers.set(id, schedule(run, delay));
+    }
+    const id = schedule(run, delay);
+    timers.set(id, id);
+    return id;
+}
+function setTimeout(callback, delay = 0, ...args) { return timer(false, callback, delay, args); }
+function setInterval(callback, delay = 0, ...args) { return timer(true, callback, delay, args); }
+function clearTimeout(id) {
+    id = +id;
+    if (timers.has(id)) {
+        cancel(timers.get(id));
+        timers.delete(id);
+    }
+}
+function queueMicrotask(callback) {
+    if (typeof callback !== "function") throw new TypeError("Expected a callback");
+    Promise.resolve().then(() => callback()).catch(err => schedule(() => { throw err; }, 0));
+}
+install({ setTimeout, setInterval, clearTimeout, clearInterval: clearTimeout, queueMicrotask });
+
+const abort = Symbol();
+class AbortSignal {
+    #listeners = new Set();
+    #reason;
+    onabort = null;
+    constructor(key) {
+        if (key !== abort) throw new TypeError("Illegal constructor");
+    }
+    get aborted() { return this.#reason !== undefined; }
+    get reason() { return this.#reason; }
+    throwIfAborted() { if (this.aborted) throw this.#reason; }
+    addEventListener(type, fn) {
+        if (type === "abort" && fn != null && !this.aborted) this.#listeners.add(fn);
+    }
+    removeEventListener(type, fn) {
+        if (type === "abort") this.#listeners.delete(fn);
+    }
+    [abort](reason = new DOMException("The operation was aborted", "AbortError")) {
+        if (this.aborted) return;
+        this.#reason = reason;
+        const event = { type: "abort", target: this, currentTarget: this };
+        if (this.onabort) this.#listeners.add(this.onabort);
+        for (const fn of this.#listeners) {
+            try {
+                if (typeof fn === "function") fn.call(this, event);
+                else fn.handleEvent(event);
+            } catch (err) {
+                schedule(() => { throw err; }, 0);
+            }
+        }
+        this.#listeners.clear();
+    }
+    static abort(reason) {
+        const signal = new AbortSignal(abort);
+        signal[abort](reason);
+        return signal;
+    }
+    static timeout(ms) {
+        if (!(ms >= 0 && ms <= 0x7fffffff)) throw new RangeError("Invalid timeout");
+        const signal = new AbortSignal(abort);
+        schedule(() => signal[abort](new DOMException("Timed out", "TimeoutError")), ms);
+        return signal;
+    }
+}
+
+class AbortController {
+    #signal = new AbortSignal(abort);
+    get signal() { return this.#signal; }
+    abort(reason) { this.#signal[abort](reason); }
+}
+install({ AbortSignal, AbortController });

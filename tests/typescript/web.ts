@@ -49,4 +49,34 @@ assert(file.name, "hi.txt");
 assert(file.type, "text/plain");
 assert(file.lastModified, 0);
 assert(await file.slice(1).text(), "🌍");
+
+const order: string[] = [];
+await new Promise<void>(resolve => {
+    clearInterval(setTimeout(() => order.push("cancelled")));
+    const handle = setInterval((value: string) => {
+        order.push(value);
+        if (order.length === 3) {
+            clearTimeout(handle);
+            resolve();
+        }
+    }, 1, "tick");
+    queueMicrotask(() => order.push("microtask"));
+});
+assertArrayEquals(order, ["microtask", "tick", "tick"]);
+assertThrows(TypeError, () => queueMicrotask(null));
+const controller = new AbortController();
+const signal = controller.signal;
+let called = 0;
+signal.addEventListener("abort", event => {
+    assert(event.target === signal);
+    called++;
+});
+controller.abort("stop");
+controller.abort("again");
+assert(called, 1);
+assert(signal.reason, "stop");
+assertThrows(DOMException, () => AbortSignal.abort().throwIfAborted());
+const timeout = AbortSignal.timeout(1);
+await new Promise(resolve => timeout.addEventListener("abort", resolve));
+assert(timeout.reason.name, "TimeoutError");
 console.log("web ok");
