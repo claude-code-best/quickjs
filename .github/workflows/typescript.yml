@@ -6,6 +6,7 @@ on:
     paths:
       - 'typescript/**'
       - 'tests/typescript/**'
+      - 'tests/test_numeric_execution.js'
       - 'benchmarks/typescript/**'
       - 'Makefile'
       - 'qjs.c'
@@ -35,6 +36,7 @@ jobs:
           make -j$(nproc) CONFIG_WERROR=y test-typescript-compat
           ./qjs-ts tests/test_std.js
           ./qjs-ts tests/test_cyclic_import.js
+          ./qjs-ts tests/test_numeric_execution.js
       - name: Render the Phosphor React SSR catalog with QuickJS and Bun
         run: |
           work="$RUNNER_TEMP/phosphor"

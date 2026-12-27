@@ -20935,6 +20935,10 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                     var_buf[idx] = JS_NewInt32(ctx, val + 1);
                 } else {
                 inc_loc_slow:
+                    if (unlikely(JS_IsUninitialized(op1))) {
+                        JS_ThrowReferenceErrorUninitialized2(ctx, b, idx, FALSE);
+                        goto exception;
+                    }
                     sf->cur_pc = pc;
                     /* must duplicate otherwise the variable value may
                        be destroyed before JS code accesses it */
@@ -20961,6 +20965,10 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                     var_buf[idx] = JS_NewInt32(ctx, val - 1);
                 } else {
                 dec_loc_slow:
+                    if (unlikely(JS_IsUninitialized(op1))) {
+                        JS_ThrowReferenceErrorUninitialized2(ctx, b, idx, FALSE);
+                        goto exception;
+                    }
                     sf->cur_pc = pc;
                     /* must duplicate otherwise the variable value may
                        be destroyed before JS code accesses it */
@@ -36856,6 +36864,15 @@ static __exception int resolve_labels(JSContext *ctx, JSFunctionDef *s)
             if (OPTIMIZE) {
                 /* Transformation: dup put_x(n) drop -> put_x(n) */
                 int op1, line2 = -1;
+                /* A checked closure store has no corresponding set opcode.
+                   Keep the TDZ check and discard only the unused copy. */
+                if (code_match(&cc, pos_next, OP_put_var_ref_check, -1, OP_drop, -1)) {
+                    if (cc.line_num >= 0) line_num = cc.line_num;
+                    add_pc2line_info(s, bc_out.size, line_num);
+                    put_short_code(&bc_out, OP_put_var_ref_check, cc.idx);
+                    pos_next = cc.pos;
+                    break;
+                }
                 /* Transformation: dup put_x(n) -> set_x(n) */
                 if (code_match(&cc, pos_next, M4(OP_put_loc, OP_put_loc_check, OP_put_arg, OP_put_var_ref), -1, -1)) {
                     if (cc.line_num >= 0) line_num = cc.line_num;
@@ -36879,8 +36896,10 @@ static __exception int resolve_labels(JSContext *ctx, JSFunctionDef *s)
             }
             goto no_change;
 
+        case OP_get_loc_check:
         case OP_get_loc:
             if (OPTIMIZE) {
+                int put_op = (op == OP_get_loc_check) ? OP_put_loc_check : OP_put_loc;
                 /* transformation:
                    get_loc(n) post_dec put_loc(n) drop -> dec_loc(n)
                    get_loc(n) post_inc put_loc(n) drop -> inc_loc(n)
@@ -36891,8 +36910,8 @@ static __exception int resolve_labels(JSContext *ctx, JSFunctionDef *s)
                 idx = get_u16(bc_buf + pos + 1);
                 if (idx >= 256)
                     goto no_change;
-                if (code_match(&cc, pos_next, M2(OP_post_dec, OP_post_inc), OP_put_loc, idx, OP_drop, -1) ||
-                    code_match(&cc, pos_next, M2(OP_dec, OP_inc), OP_dup, OP_put_loc, idx, OP_drop, -1)) {
+                if (code_match(&cc, pos_next, M2(OP_post_dec, OP_post_inc), put_op, idx, OP_drop, -1) ||
+                    code_match(&cc, pos_next, M2(OP_dec, OP_inc), OP_dup, put_op, idx, OP_drop, -1)) {
                     if (cc.line_num >= 0) line_num = cc.line_num;
                     add_pc2line_info(s, bc_out.size, line_num);
                     dbuf_putc(&bc_out, (cc.op == OP_inc || cc.op == OP_post_inc) ? OP_inc_loc : OP_dec_loc);
@@ -36900,6 +36919,8 @@ static __exception int resolve_labels(JSContext *ctx, JSFunctionDef *s)
                     pos_next = cc.pos;
                     break;
                 }
+                if (op == OP_get_loc_check)
+                    goto no_change;
                 /* transformation:
                    get_loc(n) push_atom_value(x) add dup put_loc(n) drop -> push_atom_value(x) add_loc(n)
                  */
