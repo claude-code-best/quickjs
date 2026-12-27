@@ -44,6 +44,7 @@ check_error "$tmp/bad.ts" bad.ts
 check_error "$tmp/entry.ts" bad.tsx
 check_error "$tmp/throw.ts" throw.ts
 
+check 'namespace ok' "$dir/namespace.ts"
 check 'automatic ok' "$dir/automatic.tsx"
 check '["<b>42</b>","Two",true]' "$dir/compare.tsx"
 
@@ -139,8 +140,11 @@ if [ -n "${TSC:-}" ]; then
     "$TSC" --ignoreConfig --noCheck --noEmit --module esnext --target esnext --jsx react \
         --allowImportingTsExtensions "$dir"/*.ts "$dir"/*.tsx
     "$TSC" --ignoreConfig --noCheck --target esnext --module esnext --jsx react \
-        --outDir "$tmp" "$dir/compare.tsx"
-    "$qjs" "$dir/compare.tsx" >"$tmp/direct"
-    ./qjs -m "$tmp/compare.js" >"$tmp/reference"
-    cmp "$tmp/reference" "$tmp/direct"
+        --outDir "$tmp/ref" "$dir/compare.tsx" "$dir/namespace.ts"
+    cp "$dir/../assert.js" "$tmp/assert.js"
+    for file in compare.tsx namespace.ts; do
+        "$qjs" "$dir/$file" >"$tmp/direct"
+        ./qjs -m "$tmp/ref/${file%.*}.js" >"$tmp/reference"
+        cmp "$tmp/reference" "$tmp/direct"
+    done
 fi

@@ -1,5 +1,6 @@
 //! In-process TS/TSX frontend. Only JavaScript crosses back into QuickJS.
 mod cache;
+mod namespace;
 mod resolve;
 
 use std::{
@@ -53,6 +54,7 @@ fn transform(filename: &CStr, input: &[u8]) -> Result<String, String> {
         .with_enum_eval(true)
         .build(&program);
     check(&bound.diagnostics, source)?;
+    let namespaces = namespace::Namespaces::collect(&program);
     let mut options = TransformOptions::default();
     if source_type.is_jsx() {
         options.jsx.import_source = Some("qjs:jsx".into());
@@ -80,6 +82,7 @@ fn transform(filename: &CStr, input: &[u8]) -> Result<String, String> {
     let transformed = Transformer::new(&arena, path, &options)
         .build_with_scoping(bound.semantic.into_scoping(), &mut program);
     check(&transformed.diagnostics, source)?;
+    namespaces.rewrite(&arena, &mut program, &transformed.scoping);
     // Comments (including JSX purity annotations) have served their purpose.
     // Preserve line breaks in the emitted code for readable runtime stacks.
     let codegen = CodegenOptions {
