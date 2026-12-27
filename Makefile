@@ -284,7 +284,7 @@ qjs$(EXE): $(QJS_OBJS)
 CARGO ?= cargo
 TS_LIB = $(OBJDIR)/ts/release/libqjs_typescript.a
 
-$(TS_LIB): typescript/Cargo.toml typescript/Cargo.lock $(wildcard typescript/src/*.rs) | $(OBJDIR)
+$(TS_LIB): typescript/Cargo.toml typescript/Cargo.lock typescript/jsx-runtime.js $(wildcard typescript/src/*.rs) | $(OBJDIR)
 	+$(CARGO) build --locked --release --manifest-path typescript/Cargo.toml --target-dir $(OBJDIR)/ts
 
 $(OBJDIR)/qjs-ts.o: qjs.c | $(OBJDIR)

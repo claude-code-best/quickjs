@@ -14,6 +14,7 @@ typedef struct {
 
 extern TSOutput qjs_ts_transform(const char *filename, const uint8_t *buf, size_t len);
 extern void qjs_ts_free(TSOutput output);
+extern const char *qjs_jsx_runtime(void);
 
 int js_ts_is_source(const char *filename)
 {
@@ -126,8 +127,9 @@ static JSModuleDef *load_module(JSContext *ctx, const char *name,
     JSValue val;
     JSModuleDef *m;
     int type;
+    int builtin = !strcmp(name, "qjs:jsx/jsx-runtime") || !strcmp(name, "qjs:jsx");
 
-    if (!js_ts_is_source(name))
+    if (!builtin && !js_ts_is_source(name))
         return js_module_loader(ctx, name, opaque, attributes);
     type = js_module_import_type(ctx, attributes);
     if (type < 0)
@@ -135,13 +137,19 @@ static JSModuleDef *load_module(JSContext *ctx, const char *name,
     if (type != JS_IMPORT_TYPE_JS)
         return js_module_loader(ctx, name, opaque, attributes);
 
-    buf = js_load_file(ctx, &len, name);
-    if (!buf) {
-        JS_ThrowReferenceError(ctx, "could not load module filename '%s'", name);
-        return NULL;
+    if (builtin) {
+        const char *source = qjs_jsx_runtime();
+        val = JS_Eval(ctx, source, strlen(source), name,
+                      JS_EVAL_TYPE_MODULE | JS_EVAL_FLAG_COMPILE_ONLY);
+    } else {
+        buf = js_load_file(ctx, &len, name);
+        if (!buf) {
+            JS_ThrowReferenceError(ctx, "could not load module filename '%s'", name);
+            return NULL;
+        }
+        val = compile_ts(ctx, name, buf, len);
+        js_free(ctx, buf);
     }
-    val = compile_ts(ctx, name, buf, len);
-    js_free(ctx, buf);
     if (JS_IsException(val))
         return NULL;
     if (js_module_set_import_meta(ctx, val, TRUE, FALSE) < 0) {

@@ -11,7 +11,7 @@ use oxc_codegen::Codegen;
 use oxc_diagnostics::Diagnostics;
 use oxc_parser::Source;
 use oxc_semantic::SemanticBuilder;
-use oxc_span::SourceType;
+use oxc_span::{GetSpan, SourceType};
 use oxc_transformer::{JsxRuntime, TransformOptions, Transformer};
 
 fn check(diagnostics: &Diagnostics, source: &str) -> Result<(), String> {
@@ -50,7 +50,27 @@ fn transform(filename: &CStr, input: &[u8]) -> Result<String, String> {
         .build(&program);
     check(&bound.diagnostics, source)?;
     let mut options = TransformOptions::default();
-    options.jsx.runtime = JsxRuntime::Classic;
+    if source_type.is_jsx() {
+        options.jsx.import_source = Some("qjs:jsx".into());
+        // A leading factory pragma implies classic JSX. Oxc applies explicit
+        // @jsxRuntime and @jsxImportSource directives during the transform.
+        if let Some(first) = program.body.first() {
+            let leading = program
+                .comments
+                .iter()
+                .take_while(|c| c.span.start < first.span().start);
+            for comment in leading {
+                let text = comment.content_span().source_text(source);
+                if text
+                    .split_ascii_whitespace()
+                    .any(|word| word == "@jsx" || word == "@jsxFrag")
+                {
+                    options.jsx.runtime = JsxRuntime::Classic;
+                    break;
+                }
+            }
+        }
+    }
     let transformed = Transformer::new(&arena, path, &options)
         .build_with_scoping(bound.semantic.into_scoping(), &mut program);
     check(&transformed.diagnostics, source)?;
@@ -94,4 +114,12 @@ pub unsafe extern "C" fn qjs_ts_transform(
 pub unsafe extern "C" fn qjs_ts_free(output: Output) {
     let ptr = ptr::slice_from_raw_parts_mut(output.data, output.len + 1);
     unsafe { drop(Box::from_raw(ptr)) };
+}
+
+/// The loader only compiles this built-in module when a TSX file imports it.
+#[unsafe(no_mangle)]
+pub extern "C" fn qjs_jsx_runtime() -> *const c_char {
+    concat!(include_str!("../jsx-runtime.js"), "\0")
+        .as_ptr()
+        .cast()
 }
