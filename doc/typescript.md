@@ -40,7 +40,7 @@ The examples print `ts ok` and `automatic ok`. The existing `make qjs`,
   stack locations refer to the emitted JavaScript. QuickJS memory and stack
   limit flags only govern the VM. Transpiler allocations are separate.
 
-The supported scope is direct execution of TypeScript 6 source using the
+The supported scope is direct execution of current stable TypeScript source using the
 JavaScript features implemented by this QuickJS version. Declaration files,
 CommonJS, Node or Bun APIs, npm resolution, tsconfig paths, decorators and
 `import defer` are outside this implementation. `-e`, the REPL, `-I`,
@@ -72,7 +72,7 @@ make test-typescript-compat TSC=tsc
 make bench-typescript BENCH_ARGS="--cache"
 ```
 
-The compatibility test compares direct TSX execution with TypeScript 6
+The compatibility test compares direct TSX execution with the latest stable TypeScript compiler
 `--noCheck` output run by stock QuickJS. The benchmarks require Python 3
 and Bun. They check stdout on every run, rotate engine order and measure
 from process start through exit. Use `--baseline PATH` to include an older

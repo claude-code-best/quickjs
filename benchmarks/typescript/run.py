@@ -17,7 +17,7 @@ from pathlib import Path
 
 UPSTREAM = "https://github.com/phosphor-icons/react.git"
 REVISION = "81ac06f9bf4b4dedf9b8fead0a1ebd47c41d67ef"
-PACKAGES = {"react": "19.1.0", "react-dom": "19.1.0", "scheduler": "0.26.0", "esbuild": "0.28.2"}
+PACKAGES = {"react": "19.3.1", "react-dom": "19.3.1", "scheduler": "0.28.0", "esbuild": "0.28.2"}
 RENDER = Path(__file__).with_name("render.tsx")
 # Bun 1.5.0 with the pinned dependencies, including the final newline.
 GOLDEN = "029bc46707871191c2dc065082fe5b20e67ddd9e7be5e74dc3a7acb17626635b"

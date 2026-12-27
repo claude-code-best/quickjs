@@ -29,7 +29,7 @@ jobs:
         run: |
           rustup toolchain install stable --profile minimal
           echo "RUSTUP_TOOLCHAIN=stable" >> "$GITHUB_ENV"
-          npm install --no-fund --no-audit --prefix "$RUNNER_TEMP/tools" typescript@6.0.3 bun@1.5.0
+          npm install --no-fund --no-audit --prefix "$RUNNER_TEMP/tools" typescript@latest bun@latest
           echo "$RUNNER_TEMP/tools/node_modules/.bin" >> "$GITHUB_PATH"
       - name: Check direct execution and compare with tsc
         run: |
