@@ -280,6 +280,40 @@ $(OBJDIR):
 qjs$(EXE): $(QJS_OBJS)
 	$(CC) $(LDFLAGS) $(LDEXPORT) -o $@ $^ $(LIBS)
 
+# Optional native TypeScript CLI. Keep Cargo out of the default C build.
+CARGO ?= cargo
+TS_LIB = $(OBJDIR)/ts/release/libqjs_typescript.a
+
+$(TS_LIB): typescript/Cargo.toml typescript/Cargo.lock typescript/jsx-runtime.js $(wildcard typescript/src/*.rs) | $(OBJDIR)
+	+$(CARGO) build --locked --release --manifest-path typescript/Cargo.toml --target-dir $(OBJDIR)/ts
+
+$(OBJDIR)/qjs-ts.o: qjs.c | $(OBJDIR)
+	$(CC) $(CFLAGS_OPT) -I. -DCONFIG_TYPESCRIPT -c -o $@ $<
+
+$(OBJDIR)/ts-loader.o: typescript/loader.c | $(OBJDIR)
+	$(CC) $(CFLAGS_OPT) -I. -c -o $@ $<
+
+# Keep the QuickJS API available to .so modules without exporting the Rust
+# dependency graph. This also lets the ELF linker drop unused sections.
+ifeq ($(shell uname -s),Linux)
+TS_LDFLAGS = -Wl,--exclude-libs,libqjs_typescript.a -Wl,--gc-sections
+endif
+
+qjs-ts: $(OBJDIR)/qjs-ts.o $(OBJDIR)/ts-loader.o $(OBJDIR)/repl.o $(QJS_LIB_OBJS) $(TS_LIB)
+	$(CC) $(LDFLAGS) $(LDEXPORT) $(TS_LDFLAGS) -o $@ $^ $(LIBS)
+
+.PHONY: test-typescript test-typescript-compat
+test-typescript: qjs-ts
+	sh tests/typescript/run.sh ./qjs-ts
+
+TSC ?= tsc
+test-typescript-compat: qjs-ts qjs
+	TSC="$(TSC)" sh tests/typescript/run.sh ./qjs-ts
+
+.PHONY: bench-typescript
+bench-typescript: qjs-ts
+	python3 benchmarks/typescript/run.py $(BENCH_ARGS)
+
 qjs-debug$(EXE): $(patsubst %.o, %.debug.o, $(QJS_OBJS))
 	$(CC) $(LDFLAGS) -o $@ $^ $(LIBS)
 
@@ -380,7 +414,7 @@ unicode_gen: $(OBJDIR)/unicode_gen.host.o $(OBJDIR)/cutils.host.o libunicode.c u
 	$(HOST_CC) $(LDFLAGS) $(CFLAGS) -o $@ $(OBJDIR)/unicode_gen.host.o $(OBJDIR)/cutils.host.o
 
 clean:
-	rm -f repl.c out.c
+	rm -f repl.c out.c qjs-ts
 	rm -f *.a *.o *.d *~ unicode_gen regexp_test fuzz_eval fuzz_compile fuzz_regexp $(PROGS)
 	rm -f hello.c test_fib.c
 	rm -f examples/*.so tests/*.so
@@ -471,6 +505,7 @@ test: qjs$(EXE)
 	$(WINE) ./qjs$(EXE) tests/test_language.js
 	$(WINE) ./qjs$(EXE) --std tests/test_builtin.js
 	$(WINE) ./qjs$(EXE) tests/test_loop.js
+	$(WINE) ./qjs$(EXE) tests/test_numeric_execution.js
 	$(WINE) ./qjs$(EXE) tests/test_bigint.js
 	$(WINE) ./qjs$(EXE) tests/test_cyclic_import.js
 	$(WINE) ./qjs$(EXE) tests/test_worker.js

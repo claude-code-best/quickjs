@@ -11,6 +11,8 @@ examples/test_fib.exe
 hello.c
 microbench*.txt
 qjs
+qjs-ts
+typescript/target/
 qjs.exe
 qjsc
 qjsc.exe

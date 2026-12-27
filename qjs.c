@@ -42,6 +42,9 @@
 
 #include "cutils.h"
 #include "quickjs-libc.h"
+#ifdef CONFIG_TYPESCRIPT
+#include "typescript/loader.h"
+#endif
 
 extern const uint8_t qjsc_repl[];
 extern const uint32_t qjsc_repl_size;
@@ -50,7 +53,7 @@ extern const uint32_t qjsc_repl_size;
 static int enable_experimental = 0;
 #endif
 
-static int eval_buf(JSContext *ctx, const void *buf, int buf_len,
+static int eval_buf(JSContext *ctx, const void *buf, size_t buf_len,
                     const char *filename, int eval_flags)
 {
     JSValue val;
@@ -59,8 +62,12 @@ static int eval_buf(JSContext *ctx, const void *buf, int buf_len,
     if ((eval_flags & JS_EVAL_TYPE_MASK) == JS_EVAL_TYPE_MODULE) {
         /* for the modules, we compile then run to be able to set
            import.meta */
+#ifdef CONFIG_TYPESCRIPT
+        val = js_ts_compile_main(ctx, filename, buf, buf_len);
+#else
         val = JS_Eval(ctx, buf, buf_len, filename,
                       eval_flags | JS_EVAL_FLAG_COMPILE_ONLY);
+#endif
         if (!JS_IsException(val)) {
             js_module_set_import_meta(ctx, val, TRUE, TRUE);
             val = JS_EvalFunction(ctx, val);
@@ -92,7 +99,11 @@ static int eval_file(JSContext *ctx, const char *filename, int module, int stric
     }
 
     if (module < 0) {
-        module = (has_suffix(filename, ".mjs") ||
+        module = (
+#ifdef CONFIG_TYPESCRIPT
+                  js_ts_is_source(filename) ||
+#endif
+                  has_suffix(filename, ".mjs") ||
                   JS_DetectModule((const char *)buf, buf_len));
     }
     if (module) {
@@ -114,6 +125,9 @@ static JSContext *JS_NewCustomContext(JSRuntime *rt)
     ctx = JS_NewContext(rt);
     if (!ctx)
         return NULL;
+#ifdef CONFIG_TYPESCRIPT
+    js_ts_install_loader(rt, NULL);
+#endif
     /* system modules */
     js_init_module_std(ctx, "std");
     js_init_module_os(ctx, "os");
@@ -296,12 +310,20 @@ static size_t get_suffixed_size(const char *str)
     return v;
 }
 
+#ifdef CONFIG_TYPESCRIPT
+#define PROG_NAME "qjs-ts"
+#else
 #define PROG_NAME "qjs"
+#endif
 
 void help(void)
 {
     printf("QuickJS version " CONFIG_VERSION "\n"
            "usage: " PROG_NAME " [options] [file [args]]\n"
+#ifdef CONFIG_TYPESCRIPT
+           "Runs .ts, .mts and .tsx as ES modules without type checking.\n"
+           "    --ts-cache DIR   reuse generated JS in a trusted private directory (0700)\n"
+#endif
            "-h  --help         list options\n"
            "-e  --eval EXPR    evaluate EXPR\n"
            "-i  --interactive  go to interactive mode\n"
@@ -344,6 +366,9 @@ int main(int argc, char **argv)
     int i, include_count = 0;
     int strip_flags = 0;
     size_t stack_size = 0;
+#ifdef CONFIG_TYPESCRIPT
+    JSMainFile js_entry;
+#endif
 
     /* cannot use getopt because we want to pass the command line to
        the script */
@@ -370,6 +395,15 @@ int main(int argc, char **argv)
                 help();
                 continue;
             }
+#ifdef CONFIG_TYPESCRIPT
+            if (!strcmp(longopt, "ts-cache")) {
+                if (optind >= argc || !js_ts_enable_cache(argv[optind++])) {
+                    fprintf(stderr, "qjs-ts: --ts-cache requires one private directory owned by you (0700)\n");
+                    exit(2);
+                }
+                continue;
+            }
+#endif
             if (opt == 'e' || !strcmp(longopt, "eval")) {
                 if (*arg) {
                     expr = arg;
@@ -492,8 +526,10 @@ int main(int argc, char **argv)
         exit(2);
     }
 
+#ifndef CONFIG_TYPESCRIPT
     /* loader for ES6 modules */
     JS_SetModuleLoaderFunc2(rt, NULL, js_module_loader, js_module_check_attributes, NULL);
+#endif
 
     if (dump_unhandled_promise_rejection) {
         JS_SetHostPromiseRejectionTracker(rt, js_std_promise_rejection_tracker,
@@ -535,6 +571,12 @@ int main(int argc, char **argv)
         } else {
             const char *filename;
             filename = argv[optind];
+#ifdef CONFIG_TYPESCRIPT
+            if (!js_ts_is_source(filename) && realpath(filename, js_entry.path)) {
+                js_entry.name = filename;
+                js_ts_install_loader(rt, &js_entry);
+            }
+#endif
             if (eval_file(ctx, filename, module, strict))
                 goto fail;
         }

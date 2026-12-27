@@ -13843,10 +13843,20 @@ static int JS_ToInt32Free(JSContext *ctx, int32_t *pres, JSValue val)
             u.d = d;
             /* we avoid doing fmod(x, 2^32) */
             e = (u.u64 >> 52) & 0x7ff;
+#ifdef JS_PTR64
+            /* In particular, uint32 values above INT32_MAX are stored as
+               doubles. Truncate in range, then take the low word. */
+            if (likely(e <= (1023 + 62))) {
+                ret = (int32_t)(int64_t)d;
+                break;
+            }
+#else
             if (likely(e <= (1023 + 30))) {
-                /* fast case */
                 ret = (int32_t)d;
-            } else if (e <= (1023 + 30 + 53)) {
+                break;
+            }
+#endif
+            if (e <= (1023 + 30 + 53)) {
                 uint64_t v;
                 /* remainder modulo 2^32 */
                 v = (u.u64 & (((uint64_t)1 << 52) - 1)) | ((uint64_t)1 << 52);
@@ -13874,6 +13884,10 @@ static int JS_ToInt32Free(JSContext *ctx, int32_t *pres, JSValue val)
 
 int JS_ToInt32(JSContext *ctx, int32_t *pres, JSValueConst val)
 {
+    if (likely(JS_VALUE_GET_TAG(val) == JS_TAG_INT)) {
+        *pres = JS_VALUE_GET_INT(val);
+        return 0;
+    }
     return JS_ToInt32Free(ctx, pres, JS_DupValue(ctx, val));
 }
 
@@ -18490,6 +18504,24 @@ typedef enum {
 #define FUNC_RET_YIELD_STAR    2
 #define FUNC_RET_INITIAL_YIELD 3
 
+/* Ordinary calls from bytecode have no constructor or copy-argv flags.
+   Avoid entering the interpreter recursively just to dispatch a C function.
+   Poll here only when bypassing JS_CallInternal. */
+static force_inline JSValue js_call_from_bytecode(JSContext *ctx,
+                                                 JSValueConst func_obj,
+                                                 JSValueConst this_obj,
+                                                 int argc, JSValue *argv)
+{
+    if (JS_IsObject(func_obj) &&
+        JS_VALUE_GET_OBJ(func_obj)->class_id == JS_CLASS_C_FUNCTION) {
+        if (unlikely(js_poll_interrupts(ctx)))
+            return JS_EXCEPTION;
+        return js_call_c_function(ctx, func_obj, this_obj, argc,
+                                  (JSValueConst *)argv, 0);
+    }
+    return JS_CallInternal(ctx, func_obj, this_obj, JS_UNDEFINED, argc, argv, 0);
+}
+
 #ifdef OPCODE_ASM_LABEL
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wunused-label"
@@ -18941,8 +18973,8 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
             has_call_argc:
                 call_argv = sp - call_argc;
                 sf->cur_pc = pc;
-                ret_val = JS_CallInternal(ctx, call_argv[-1], JS_UNDEFINED,
-                                          JS_UNDEFINED, call_argc, call_argv, 0);
+                ret_val = js_call_from_bytecode(ctx, call_argv[-1], JS_UNDEFINED,
+                                                call_argc, call_argv);
                 if (unlikely(JS_IsException(ret_val)))
                     goto exception;
                 if (opcode == OP_tail_call)
@@ -18977,8 +19009,8 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 pc += 2;
                 call_argv = sp - call_argc;
                 sf->cur_pc = pc;
-                ret_val = JS_CallInternal(ctx, call_argv[-1], call_argv[-2],
-                                          JS_UNDEFINED, call_argc, call_argv, 0);
+                ret_val = js_call_from_bytecode(ctx, call_argv[-1], call_argv[-2],
+                                                call_argc, call_argv);
                 if (unlikely(JS_IsException(ret_val)))
                     goto exception;
                 if (opcode == OP_tail_call_method)
@@ -20575,6 +20607,20 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 op2 = sp[-1];
                 if (likely(JS_VALUE_IS_BOTH_INT(op1, op2))) {
                     int64_t r;
+#if SHORT_OPCODES
+                    /* The sum of two int32 values is exact. For (a+b) >>> 0
+                       and (a+b) | 0, keep only its low word and avoid boxing
+                       an overflowing sum as a double just to convert it back. */
+                    if (pc[0] == OP_push_0 && (pc[1] == OP_shr || pc[1] == OP_or)) {
+                        uint32_t sum = (uint32_t)JS_VALUE_GET_INT(op1) +
+                                       (uint32_t)JS_VALUE_GET_INT(op2);
+                        sp[-2] = pc[1] == OP_shr ? JS_NewUint32(ctx, sum) :
+                            JS_NewInt32(ctx, (int32_t)sum);
+                        pc += 2;
+                        sp--;
+                        BREAK;
+                    }
+#endif
                     r = (int64_t)JS_VALUE_GET_INT(op1) + JS_VALUE_GET_INT(op2);
                     if (unlikely((int)r != r)) {
                         sp[-2] = __JS_NewFloat64(ctx, (double)r);
@@ -20935,6 +20981,10 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                     var_buf[idx] = JS_NewInt32(ctx, val + 1);
                 } else {
                 inc_loc_slow:
+                    if (unlikely(JS_IsUninitialized(op1))) {
+                        JS_ThrowReferenceErrorUninitialized2(ctx, b, idx, FALSE);
+                        goto exception;
+                    }
                     sf->cur_pc = pc;
                     /* must duplicate otherwise the variable value may
                        be destroyed before JS code accesses it */
@@ -20961,6 +21011,10 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                     var_buf[idx] = JS_NewInt32(ctx, val - 1);
                 } else {
                 dec_loc_slow:
+                    if (unlikely(JS_IsUninitialized(op1))) {
+                        JS_ThrowReferenceErrorUninitialized2(ctx, b, idx, FALSE);
+                        goto exception;
+                    }
                     sf->cur_pc = pc;
                     /* must duplicate otherwise the variable value may
                        be destroyed before JS code accesses it */
@@ -31608,7 +31662,10 @@ typedef struct ExportedNameEntry {
     JSAtom export_name;
     ExportedNameEntryEnum export_type;
     union {
-        JSExportEntry *me; /* using when the list is built */
+        struct {
+            JSModuleDef *module;
+            JSExportEntry *me;
+        } local; /* unique local export while collecting names */
         JSVarRef *var_ref; /* EXPORTED_NAME_NORMAL */
     } u;
 } ExportedNameEntry;
@@ -31662,14 +31719,14 @@ static __exception int get_exported_names(JSContext *ctx,
                 return -1;
             en = &s->exported_names[s->exported_names_count++];
             en->export_name = me->export_name;
-            /* avoid a second lookup for simple module exports */
-            if (from_star || me->export_type != JS_EXPORT_TYPE_LOCAL)
-                en->u.me = NULL;
-            else
-                en->u.me = me;
+            /* A unique local export resolves to its defining module even
+               through export *. Keep the owner for not-yet-linked bindings. */
+            en->u.local.module = m;
+            en->u.local.me = me->export_type == JS_EXPORT_TYPE_LOCAL ? me : NULL;
         } else {
+            /* Resolve shadowing, ambiguity and aliases in the usual way. */
             en = &s->exported_names[j];
-            en->u.me = NULL;
+            en->u.local.me = NULL;
         }
     }
     for(i = 0; i < m->star_export_entries_count; i++) {
@@ -31770,9 +31827,9 @@ static JSValue js_build_module_ns(JSContext *ctx, JSModuleDef *m)
         JSExportEntry *res_me;
         JSModuleDef *res_m;
 
-        if (en->u.me) {
-            res_me = en->u.me; /* fast case: no resolution needed */
-            res_m = m;
+        if (en->u.local.me) {
+            res_me = en->u.local.me;
+            res_m = en->u.local.module;
             res = JS_RESOLVE_RES_FOUND;
         } else {
             res = js_resolve_export(ctx, &res_m, &res_me, m,
@@ -36856,6 +36913,15 @@ static __exception int resolve_labels(JSContext *ctx, JSFunctionDef *s)
             if (OPTIMIZE) {
                 /* Transformation: dup put_x(n) drop -> put_x(n) */
                 int op1, line2 = -1;
+                /* A checked closure store has no corresponding set opcode.
+                   Keep the TDZ check and discard only the unused copy. */
+                if (code_match(&cc, pos_next, OP_put_var_ref_check, -1, OP_drop, -1)) {
+                    if (cc.line_num >= 0) line_num = cc.line_num;
+                    add_pc2line_info(s, bc_out.size, line_num);
+                    put_short_code(&bc_out, OP_put_var_ref_check, cc.idx);
+                    pos_next = cc.pos;
+                    break;
+                }
                 /* Transformation: dup put_x(n) -> set_x(n) */
                 if (code_match(&cc, pos_next, M4(OP_put_loc, OP_put_loc_check, OP_put_arg, OP_put_var_ref), -1, -1)) {
                     if (cc.line_num >= 0) line_num = cc.line_num;
@@ -36879,8 +36945,10 @@ static __exception int resolve_labels(JSContext *ctx, JSFunctionDef *s)
             }
             goto no_change;
 
+        case OP_get_loc_check:
         case OP_get_loc:
             if (OPTIMIZE) {
+                int put_op = (op == OP_get_loc_check) ? OP_put_loc_check : OP_put_loc;
                 /* transformation:
                    get_loc(n) post_dec put_loc(n) drop -> dec_loc(n)
                    get_loc(n) post_inc put_loc(n) drop -> inc_loc(n)
@@ -36891,8 +36959,8 @@ static __exception int resolve_labels(JSContext *ctx, JSFunctionDef *s)
                 idx = get_u16(bc_buf + pos + 1);
                 if (idx >= 256)
                     goto no_change;
-                if (code_match(&cc, pos_next, M2(OP_post_dec, OP_post_inc), OP_put_loc, idx, OP_drop, -1) ||
-                    code_match(&cc, pos_next, M2(OP_dec, OP_inc), OP_dup, OP_put_loc, idx, OP_drop, -1)) {
+                if (code_match(&cc, pos_next, M2(OP_post_dec, OP_post_inc), put_op, idx, OP_drop, -1) ||
+                    code_match(&cc, pos_next, M2(OP_dec, OP_inc), OP_dup, put_op, idx, OP_drop, -1)) {
                     if (cc.line_num >= 0) line_num = cc.line_num;
                     add_pc2line_info(s, bc_out.size, line_num);
                     dbuf_putc(&bc_out, (cc.op == OP_inc || cc.op == OP_post_inc) ? OP_inc_loc : OP_dec_loc);
@@ -36900,6 +36968,8 @@ static __exception int resolve_labels(JSContext *ctx, JSFunctionDef *s)
                     pos_next = cc.pos;
                     break;
                 }
+                if (op == OP_get_loc_check)
+                    goto no_change;
                 /* transformation:
                    get_loc(n) push_atom_value(x) add dup put_loc(n) drop -> push_atom_value(x) add_loc(n)
                  */
