@@ -112,11 +112,17 @@ static int run_builtin(JSContext *ctx, const uint8_t *data, size_t len)
 
 extern const uint8_t qjsc_web[];
 extern const uint32_t qjsc_web_size;
+extern const uint8_t qjsc_fetch[];
+extern const uint32_t qjsc_fetch_size;
+JSModuleDef *js_init_module_transport(JSContext *ctx, const char *name);
 
 int js_ts_init_web(JSContext *ctx)
 {
     JSModuleDef *m = JS_NewCModule(ctx, "qjs:web", web_init);
     if (!m || JS_AddModuleExportList(ctx, m, web_exports, countof(web_exports)) < 0)
         return -1;
-    return run_builtin(ctx, qjsc_web, qjsc_web_size);
+    if (run_builtin(ctx, qjsc_web, qjsc_web_size) < 0 ||
+        !js_init_module_transport(ctx, "qjs:transport"))
+        return -1;
+    return run_builtin(ctx, qjsc_fetch, qjsc_fetch_size);
 }
