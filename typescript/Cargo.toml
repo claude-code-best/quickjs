@@ -9,6 +9,8 @@ license = "MIT"
 crate-type = ["staticlib"]
 
 [dependencies]
+blake3 = "1"
+libc = "0.2"
 oxc_allocator = "0.164.0"
 oxc_codegen = "0.164.0"
 oxc_diagnostics = "0.164.0"

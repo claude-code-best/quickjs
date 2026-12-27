@@ -8,6 +8,7 @@ Add --baseline PATH to measure a previous qjs-ts binary in the same rounds.
 
 import argparse
 import hashlib
+import itertools
 import json
 import math
 import os
@@ -68,9 +69,9 @@ console.log(x);
 """, 366300225)
 
 
-def sample(binary, source, expected):
+def sample(binary, source, expected, flags):
     start = time.perf_counter_ns()
-    run = subprocess.run([binary, source.name], cwd=source.parent, capture_output=True,
+    run = subprocess.run([binary, *flags, source.name], cwd=source.parent, capture_output=True,
                          timeout=30)
     elapsed = time.perf_counter_ns() - start
     if run.returncode or run.stdout != expected:
@@ -113,6 +114,8 @@ def main():
     parser.add_argument("--qjs", type=executable, default="./qjs-ts")
     parser.add_argument("--baseline", type=executable, help="previous QuickJS binary")
     parser.add_argument("--bun", type=executable, default="bun")
+    parser.add_argument("--cache", action="store_true",
+                        help="also measure qjs-ts with an initially empty --ts-cache directory")
     parser.add_argument("--warmup", type=int, default=5)
     parser.add_argument("--runs", type=int, default=30)
     parser.add_argument("--json", type=Path, help="save metadata and all samples in milliseconds")
@@ -123,6 +126,8 @@ def main():
     engines = {"qjs": args.qjs, "bun": args.bun}
     if args.baseline:
         engines["baseline"] = args.baseline
+    if args.cache:
+        engines["cached"] = args.qjs
     report = {
         "platform": platform.platform(), "cpu": cpu_model(), "python": platform.python_version(),
         "runs": args.runs, "warmup": args.warmup,
@@ -132,14 +137,23 @@ def main():
     }
     print(f"{'fixture':<15} {'engine':<11} {'median ms':>10} {'p95 ms':>10}")
     labels = list(engines)
+    # Rotate each ordering of the other engines so short runs are balanced too.
+    orders = []
+    for rest in itertools.permutations(labels[1:]):
+        order = (labels[0], *rest)
+        orders.extend(order[i:] + order[:i] for i in range(len(order)))
     with tempfile.TemporaryDirectory() as directory:
+        if args.cache:
+            (Path(directory) / "cache").mkdir(mode=0o700)
+            report["engines"]["cached"]["flags"] = ["--ts-cache", "cache"]
         for source, expected in fixtures(Path(directory)):
             samples = {k: [] for k in labels}
             for i in range(-args.warmup, args.runs):
-                # Rotate the first engine to balance dispatch order across rounds.
-                offset = i % len(labels)
-                for label in labels[offset:] + labels[:offset]:
-                    elapsed = sample(engines[label], source, expected)
+                # Each engine has every position and predecessor equally often
+                # over a full permutation cycle.
+                for label in orders[i % len(orders)]:
+                    flags = report["engines"][label].get("flags", [])
+                    elapsed = sample(engines[label], source, expected, flags)
                     if i >= 0:
                         samples[label].append(elapsed)
             case = report["cases"][source.name] = {}

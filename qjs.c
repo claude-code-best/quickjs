@@ -322,6 +322,7 @@ void help(void)
            "usage: " PROG_NAME " [options] [file [args]]\n"
 #ifdef CONFIG_TYPESCRIPT
            "Runs .ts, .mts and .tsx as ES modules without type checking.\n"
+           "    --ts-cache DIR   reuse generated JS in a trusted private directory (0700)\n"
 #endif
            "-h  --help         list options\n"
            "-e  --eval EXPR    evaluate EXPR\n"
@@ -391,6 +392,15 @@ int main(int argc, char **argv)
                 help();
                 continue;
             }
+#ifdef CONFIG_TYPESCRIPT
+            if (!strcmp(longopt, "ts-cache")) {
+                if (optind >= argc || !js_ts_enable_cache(argv[optind++])) {
+                    fprintf(stderr, "qjs-ts: --ts-cache requires one private directory owned by you (0700)\n");
+                    exit(2);
+                }
+                continue;
+            }
+#endif
             if (opt == 'e' || !strcmp(longopt, "eval")) {
                 if (*arg) {
                     expr = arg;

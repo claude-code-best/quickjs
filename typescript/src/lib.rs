@@ -1,4 +1,6 @@
 //! In-process TS/TSX frontend. Only JavaScript crosses back into QuickJS.
+mod cache;
+
 use std::{
     ffi::{CStr, c_char},
     panic::catch_unwind,
@@ -103,7 +105,7 @@ pub unsafe extern "C" fn qjs_ts_transform(
     len: usize,
 ) -> Output {
     let result = catch_unwind(|| unsafe {
-        transform(CStr::from_ptr(filename), slice::from_raw_parts(input, len))
+        cache::transform(CStr::from_ptr(filename), slice::from_raw_parts(input, len))
     })
     .unwrap_or_else(|_| Err("internal TypeScript transform failure".into()));
     let error = result.is_err();

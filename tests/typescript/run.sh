@@ -73,6 +73,34 @@ check_error "$tmp/utf.ts" 'UTF-8'
 echo 'import "./absent.ts";' >"$tmp/missing.ts"
 check_error "$tmp/missing.ts" absent.ts
 
+# Only opt-in runs populate the private cache. Exercise a cache hit, a
+# same-length edit, a corrupted entry, and a failing compilation.
+mkdir -m 700 "$tmp/cache"
+pad() { printf '// %05000d\n' 0; }
+{ pad; echo 'const n: number = 41; console.log(n);'; } >"$tmp/cached.ts"
+check 41 --ts-cache "$tmp/cache" "$tmp/cached.ts"
+set -- "$tmp/cache"/*.qjs-ts
+test "$#" -eq 1
+test -s "$1"
+check 41 --ts-cache "$tmp/cache" "$tmp/cached.ts"
+{ pad; echo 'const n: number = 42; console.log(n);'; } >"$tmp/cached.ts"
+check 42 --ts-cache "$tmp/cache" "$tmp/cached.ts"
+printf 'console.log("bad cache");\n%032d' 0 >"$1"
+check 42 --ts-cache "$tmp/cache" "$tmp/cached.ts"
+{ pad; echo 'const n: number = ;'; } >"$tmp/cached.ts"
+if "$qjs" --ts-cache "$tmp/cache" "$tmp/cached.ts" >"$tmp/out" 2>"$tmp/err"; then
+    echo "expected syntax error after source edit" >&2
+    exit 1
+fi
+test ! -s "$tmp/out"
+grep -Fq 'cached.ts:2:' "$tmp/err"
+chmod 755 "$tmp/cache"
+if "$qjs" --ts-cache "$tmp/cache" "$dir/automatic.tsx" >"$tmp/out" 2>"$tmp/err"; then
+    echo "unexpectedly accepted a shared cache directory" >&2
+    exit 1
+fi
+grep -Fq '0700' "$tmp/err"
+
 # Optional reference compiler. No tsc or JS host is needed by the runtime.
 if [ -n "${TSC:-}" ]; then
     "$TSC" --version | grep '^Version 6\.'
