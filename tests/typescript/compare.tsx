@@ -1,6 +1,6 @@
 /** @jsxRuntime classic */
 /** @jsx h */
-// Run this module directly and also after tsc 6 --noCheck compilation.
+// Run this module directly and also after tsc --noCheck compilation.
 export {};
 namespace Scale {
     export enum Factor { One = 1, Two = One << 1 }

@@ -26,6 +26,8 @@ check_error() {
     fi
 }
 
+sh "$dir/packages.sh" "$qjs"
+
 check 'ts ok' "$dir/main.ts" 'two words' --flag
 check 'tsx ok' "$dir/view.tsx"
 check '<b>42</b> & <i>ok</i>' "$dir/import.js"
@@ -42,6 +44,8 @@ check_error "$tmp/bad.ts" bad.ts
 check_error "$tmp/entry.ts" bad.tsx
 check_error "$tmp/throw.ts" throw.ts
 
+check 'namespace ok' "$dir/namespace.ts"
+check 'web ok' "$dir/web.ts"
 check 'automatic ok' "$dir/automatic.tsx"
 check '["<b>42</b>","Two",true]' "$dir/compare.tsx"
 
@@ -133,12 +137,15 @@ check '40 41 41 41 41 5 false false' "$tmp/namespace.ts"
 
 # Optional reference compiler. No tsc or JS host is needed by the runtime.
 if [ -n "${TSC:-}" ]; then
-    "$TSC" --version | grep '^Version 6\.'
-    "$TSC" --noCheck --noEmit --module esnext --target esnext --jsx react \
+    "$TSC" --version
+    "$TSC" --ignoreConfig --noCheck --noEmit --module esnext --target esnext --jsx react \
         --allowImportingTsExtensions "$dir"/*.ts "$dir"/*.tsx
-    "$TSC" --noCheck --target esnext --module esnext --jsx react \
-        --outDir "$tmp" "$dir/compare.tsx"
-    "$qjs" "$dir/compare.tsx" >"$tmp/direct"
-    ./qjs -m "$tmp/compare.js" >"$tmp/reference"
-    cmp "$tmp/reference" "$tmp/direct"
+    "$TSC" --ignoreConfig --noCheck --target esnext --module esnext --jsx react \
+        --outDir "$tmp/ref" "$dir/compare.tsx" "$dir/namespace.ts"
+    cp "$dir/../assert.js" "$tmp/assert.js"
+    for file in compare.tsx namespace.ts; do
+        "$qjs" "$dir/$file" >"$tmp/direct"
+        ./qjs -m "$tmp/ref/${file%.*}.js" >"$tmp/reference"
+        cmp "$tmp/reference" "$tmp/direct"
+    done
 fi

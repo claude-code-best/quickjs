@@ -131,6 +131,13 @@ static JSContext *JS_NewCustomContext(JSRuntime *rt)
     /* system modules */
     js_init_module_std(ctx, "std");
     js_init_module_os(ctx, "os");
+#ifdef CONFIG_TYPESCRIPT
+    if (js_ts_init_web(ctx) < 0) {
+        js_std_dump_error(ctx);
+        JS_FreeContext(ctx);
+        return NULL;
+    }
+#endif
 #ifdef CONFIG_TEMPORAL_INTL
     if (enable_experimental) {
         JS_AddIntrinsicTemporal(ctx);

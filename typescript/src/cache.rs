@@ -42,6 +42,7 @@ pub fn transform(filename: &CStr, input: &[u8]) -> Result<String, String> {
     // Invalidate on changes to transform logic, dependency versions or source.
     hash.update(b"qjs-ts-v1")
         .update(include_bytes!("lib.rs"))
+        .update(include_bytes!("namespace.rs"))
         .update(include_bytes!("../Cargo.lock"))
         .update(key.as_bytes())
         .update(&(input.len() as u64).to_le_bytes())

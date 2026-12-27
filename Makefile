@@ -290,7 +290,19 @@ $(TS_LIB): typescript/Cargo.toml typescript/Cargo.lock typescript/jsx-runtime.js
 $(OBJDIR)/qjs-ts.o: qjs.c | $(OBJDIR)
 	$(CC) $(CFLAGS_OPT) -I. -DCONFIG_TYPESCRIPT -c -o $@ $<
 
-$(OBJDIR)/ts-loader.o: typescript/loader.c | $(OBJDIR)
+TS_NATIVE = $(OBJDIR)/ts-loader.o $(OBJDIR)/ts-web.o $(OBJDIR)/ts-fetch.o
+TS_BUILTINS = $(OBJDIR)/web.o $(OBJDIR)/fetch.o
+
+$(TS_NATIVE): $(OBJDIR)/ts-%.o: typescript/%.c | $(OBJDIR)
+	$(CC) $(CFLAGS_OPT) -I. -c -o $@ $<
+
+$(OBJDIR)/web.c: typescript/web.js $(QJSC) | $(OBJDIR)
+	$(QJSC) -s -c -m -M qjs:web,web -N qjsc_web -o $@ $<
+
+$(OBJDIR)/fetch.c: typescript/fetch.js $(QJSC) | $(OBJDIR)
+	$(QJSC) -s -c -m -M qjs:transport,transport -N qjsc_fetch -o $@ $<
+
+$(TS_BUILTINS): $(OBJDIR)/%.o: $(OBJDIR)/%.c
 	$(CC) $(CFLAGS_OPT) -I. -c -o $@ $<
 
 # Keep the QuickJS API available to .so modules without exporting the Rust
@@ -299,7 +311,7 @@ ifeq ($(shell uname -s),Linux)
 TS_LDFLAGS = -Wl,--exclude-libs,libqjs_typescript.a -Wl,--gc-sections
 endif
 
-qjs-ts: $(OBJDIR)/qjs-ts.o $(OBJDIR)/ts-loader.o $(OBJDIR)/repl.o $(QJS_LIB_OBJS) $(TS_LIB)
+qjs-ts: $(OBJDIR)/qjs-ts.o $(TS_NATIVE) $(TS_BUILTINS) $(OBJDIR)/repl.o $(QJS_LIB_OBJS) $(TS_LIB)
 	$(CC) $(LDFLAGS) $(LDEXPORT) $(TS_LDFLAGS) -o $@ $^ $(LIBS)
 
 .PHONY: test-typescript test-typescript-compat
@@ -309,6 +321,7 @@ test-typescript: qjs-ts
 TSC ?= tsc
 test-typescript-compat: qjs-ts qjs
 	TSC="$(TSC)" sh tests/typescript/run.sh ./qjs-ts
+	python3 tests/typescript/fetch.py ./qjs-ts
 
 .PHONY: bench-typescript
 bench-typescript: qjs-ts

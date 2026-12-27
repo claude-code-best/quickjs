@@ -27,9 +27,13 @@ jobs:
           persist-credentials: false
       - name: Install reference tools
         run: |
+          if ! pkg-config --atleast-version=7.85 libcurl; then
+            sudo apt-get update -qq
+            sudo apt-get install -y libcurl4-openssl-dev
+          fi
           rustup toolchain install stable --profile minimal
           echo "RUSTUP_TOOLCHAIN=stable" >> "$GITHUB_ENV"
-          npm install --no-fund --no-audit --prefix "$RUNNER_TEMP/tools" typescript@6.0.3 bun@1.5.0
+          npm install --no-fund --no-audit --prefix "$RUNNER_TEMP/tools" typescript@latest bun@latest
           echo "$RUNNER_TEMP/tools/node_modules/.bin" >> "$GITHUB_PATH"
       - name: Check direct execution and compare with tsc
         run: |
@@ -37,14 +41,14 @@ jobs:
           ./qjs-ts tests/test_std.js
           ./qjs-ts tests/test_cyclic_import.js
           ./qjs-ts tests/test_numeric_execution.js
-      - name: Check Phosphor SSR and benchmark against Bun
+      - name: Check Zod, Hono and Phosphor SSR against Bun
         shell: bash
         run: |
           work="$RUNNER_TEMP/phosphor"
           bench=benchmarks/typescript/run.py
           python3 "$bench" --prepare --phosphor "$work"
           exec > >(tee -a "$GITHUB_STEP_SUMMARY")
-          echo '### Phosphor React SSR (9,072 SVGs) and direct execution'
+          echo '### Zod, Hono, Phosphor React SSR (9,072 SVGs) and direct execution'
           echo
           echo '```'
           bun --version

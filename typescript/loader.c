@@ -5,15 +5,8 @@
 #include "quickjs-libc.h"
 #include "loader.h"
 
-/* Matches Output in src/lib.rs. Rust owns both code and diagnostic buffers. */
-typedef struct {
-    char *data;
-    size_t len;
-    bool error;
-} TSOutput;
-
 extern TSOutput qjs_ts_transform(const char *filename, const uint8_t *buf, size_t len);
-extern void qjs_ts_free(TSOutput output);
+extern TSOutput qjs_ts_resolve(const char *base, const char *name);
 extern const char *qjs_jsx_runtime(void);
 
 int js_ts_is_source(const char *filename)
@@ -77,9 +70,24 @@ static char *normalize(JSContext *ctx, const char *base, const char *name,
             slash = strrchr(base, '/');
             if (slash)
                 dir_len = slash + 1 - base;
-        } else if (!js_ts_is_source(name)) {
-            /* Leave built-ins and bare non-TS specifiers to QuickJS. */
-            return js_strdup(ctx, name);
+        } else {
+            TSOutput out;
+
+            if (!strcmp(name, "std") || !strcmp(name, "os") ||
+                !strcmp(name, "qjs:web") || !strcmp(name, "qjs:transport") ||
+                !strcmp(name, "qjs:jsx") || !strcmp(name, "qjs:jsx/jsx-runtime"))
+                return js_strdup(ctx, name);
+            out = qjs_ts_resolve(base, name);
+            if (out.error) {
+                JS_ThrowReferenceError(ctx, "cannot resolve '%s' from '%s': %s",
+                                       name, base, out.data);
+                path = NULL;
+            } else {
+                path = js_strdup(ctx, entry && !strcmp(out.data, entry->path)
+                                 ? entry->name : out.data);
+            }
+            qjs_ts_free(out);
+            return path;
         }
     }
     len = dir_len + strlen(name);

@@ -129,7 +129,7 @@ jobs:
 
   macos:
     name: macOS
-    runs-on: macos-latest
+    runs-on: xcode-27
     strategy:
       fail-fast: false
     steps:
@@ -149,7 +149,7 @@ jobs:
           make test2
 
   macos-asan:
-    runs-on: macos-latest
+    runs-on: xcode-27
     steps:
       - uses: actions/checkout@v7
       - name: Build
@@ -162,7 +162,7 @@ jobs:
           make CONFIG_ASAN=y test
 
   macos-ubsan:
-    runs-on: macos-latest
+    runs-on: xcode-27
     steps:
       - uses: actions/checkout@v7
       - name: Build
