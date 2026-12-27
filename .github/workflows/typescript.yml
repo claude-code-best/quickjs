@@ -35,6 +35,19 @@ jobs:
           make -j$(nproc) CONFIG_WERROR=y test-typescript-compat
           ./qjs-ts tests/test_std.js
           ./qjs-ts tests/test_cyclic_import.js
+      - name: Render the Phosphor React SSR catalog with QuickJS and Bun
+        run: |
+          work="$RUNNER_TEMP/phosphor"
+          python3 benchmarks/typescript/phosphor/run.py --prepare --workdir "$work"
+          python3 benchmarks/typescript/phosphor/run.py --workdir "$work" --runs 3 > phosphor.txt
+          cat phosphor.txt
+          {
+            echo '### Phosphor React SSR (9,072 SVGs)'
+            echo
+            echo '```'
+            cat phosphor.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
       - name: Measure process startup through exit
         # Hosted runner timings are informational. Incorrect output fails the job.
         run: |
