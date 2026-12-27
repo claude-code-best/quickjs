@@ -1,6 +1,6 @@
 // Web primitives for qjs-ts. Compiled to bytecode by the matching host qjsc.
 import { encode, decode, urlOp } from "qjs:web";
-import { setTimeout as schedule, clearTimeout as cancel } from "os";
+import { setTimeout as schedule, clearTimeout as cancel, now } from "os";
 
 const usv = value => ("" + value).toWellFormed();
 const empty = new Uint8Array();
@@ -252,6 +252,7 @@ class Blob {
     #bytes;
     #type;
     constructor(parts = [], options = {}) {
+        if (parts !== Object(parts)) throw new TypeError("Expected an iterable of Blob parts");
         const chunks = [];
         let size = 0;
         for (const part of parts) {
@@ -285,7 +286,7 @@ class File extends Blob {
         if (arguments.length < 2) throw new TypeError("Expected file parts and name");
         super(parts, options);
         this.#name = usv(name);
-        this.#lastModified = options.lastModified === undefined ? Date.now() :
+        this.#lastModified = options?.lastModified === undefined ? Date.now() :
             Math.trunc(Number(options.lastModified)) || 0;
     }
     get name() { return this.#name; }
@@ -329,21 +330,45 @@ const abort = Symbol();
 class AbortSignal {
     #listeners = new Set();
     #reason;
-    onabort = null;
+    #onabort = null;
+    #deadline;
+    #timer;
     constructor(key) {
         if (key !== abort) throw new TypeError("Illegal constructor");
     }
-    get aborted() { return this.#reason !== undefined; }
-    get reason() { return this.#reason; }
+    // fetch polls throwIfAborted. Only schedule a separate event when a
+    // listener needs it, so completed requests don't keep the CLI alive.
+    #watch() {
+        if (this.#deadline === undefined) return;
+        if (this.#listeners.size || this.#onabort) {
+            this.#timer ??= schedule(() => this.#expire(), Math.ceil(this.#deadline - now()));
+        } else if (this.#timer !== undefined) {
+            cancel(this.#timer);
+            this.#timer = undefined;
+        }
+    }
+    #expire() { this[abort](new DOMException("Timed out", "TimeoutError")); }
+    get onabort() { return this.#onabort; }
+    set onabort(fn) { this.#onabort = fn; this.#watch(); }
+    get aborted() { return this.reason !== undefined; }
+    get reason() {
+        if (this.#deadline !== undefined && this.#timer === undefined && now() >= this.#deadline)
+            this.#expire();
+        return this.#reason;
+    }
     throwIfAborted() { if (this.aborted) throw this.#reason; }
     addEventListener(type, fn) {
-        if (type === "abort" && fn != null && !this.aborted) this.#listeners.add(fn);
+        if (type === "abort" && fn != null && this.#reason === undefined) {
+            this.#listeners.add(fn);
+            this.#watch();
+        }
     }
     removeEventListener(type, fn) {
-        if (type === "abort") this.#listeners.delete(fn);
+        if (type === "abort" && this.#listeners.delete(fn)) this.#watch();
     }
     [abort](reason = new DOMException("The operation was aborted", "AbortError")) {
-        if (this.aborted) return;
+        if (this.#reason !== undefined) return;
+        this.#deadline = undefined;
         this.#reason = reason;
         const event = { type: "abort", target: this, currentTarget: this };
         if (this.onabort) this.#listeners.add(this.onabort);
@@ -365,7 +390,7 @@ class AbortSignal {
     static timeout(ms) {
         if (!(ms >= 0 && ms <= 0x7fffffff)) throw new RangeError("Invalid timeout");
         const signal = new AbortSignal(abort);
-        schedule(() => signal[abort](new DOMException("Timed out", "TimeoutError")), ms);
+        signal.#deadline = now() + Math.trunc(ms);
         return signal;
     }
 }

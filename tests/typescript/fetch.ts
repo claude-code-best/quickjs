@@ -14,8 +14,11 @@ async function rejects(promise: Promise<unknown>, reason?: unknown) {
 
 assertThrows(TypeError, () => new Headers({ test: "a\r\nb" }));
 assertThrows(TypeError, () => new Request(base, { body: "invalid" }));
+assertThrows(TypeError, () => new Request(base, { signal: {} }));
 assertThrows(TypeError, () => new Response("invalid", { status: 204 }));
-const [res, missing] = await Promise.all([fetch(base + "/redirect"), fetch(base)]);
+// A successful request should not keep the CLI alive until this deadline.
+const deadline = AbortSignal.timeout(30_000);
+const [res, missing] = await Promise.all([fetch(base + "/redirect", { signal: deadline }), fetch(base)]);
 assert(res.ok && res.redirected);
 assert(res.url, base + "/hello");
 assertArrayEquals(res.headers.getSetCookie(), ["a=1", "b=2"]);

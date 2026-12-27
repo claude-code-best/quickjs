@@ -42,6 +42,8 @@ assert(atob(" Zm9v\n"), "foo");
 assert(atob(btoa("\0\xff")), "\0\xff");
 assertThrows(DOMException, () => btoa("中"));
 assertThrows(DOMException, () => atob("!"));
+assertThrows(TypeError, () => new Blob("abc"));
+assert(new File([], "empty", null).size, 0);
 const file = new File(["a", dest.subarray(1)], "hi.txt", { type: "TEXT/PLAIN", lastModified: 0 });
 dest.fill(0);
 assert(file instanceof Blob);

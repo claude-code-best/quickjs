@@ -148,6 +148,7 @@ class Request extends Body {
         if (!["follow", "manual", "error"].includes(this.redirect))
             throw new TypeError("Invalid redirect mode");
         this.signal = init.signal ?? src?.signal ?? new AbortController().signal;
+        if (!(this.signal instanceof AbortSignal)) throw new TypeError("Invalid signal");
         if (src?.body && init.body == null) src.body.cancel();
     }
     clone() { return new Request(this, { body: this.body }); }
