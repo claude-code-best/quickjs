@@ -1,5 +1,7 @@
 /* Nonblocking HTTP(S) transport for qjs-ts. JS drives each transfer from
    the existing QuickJS event loop and handles redirects and cancellation. */
+#include <dlfcn.h>
+#include <pthread.h>
 #include <stdlib.h>
 #include <string.h>
 #include <curl/curl.h>
@@ -8,6 +10,39 @@
 
 #define BODY_LIMIT (32 * 1024 * 1024)
 #define HEADER_LIMIT (128 * 1024)
+
+/* Loading libcurl's TLS and protocol dependencies at process startup is
+   expensive for local scripts. Resolve the shared API once, on first use,
+   including when multiple workers start transfers concurrently. */
+#define CURL_API(F) \
+    F(global_init) F(easy_init) F(easy_cleanup) F(easy_setopt) F(easy_strerror) \
+    F(multi_init) F(multi_cleanup) F(multi_add_handle) F(multi_remove_handle) \
+    F(multi_perform) F(multi_info_read) F(slist_append) F(slist_free_all)
+
+static struct {
+#define DECLARE(name) __typeof__(&curl_ ## name) name;
+    CURL_API(DECLARE)
+#undef DECLARE
+    int ready;
+} http;
+static pthread_once_t http_once = PTHREAD_ONCE_INIT;
+
+static void load_http(void)
+{
+    void *lib = dlopen("libcurl.so.4", RTLD_NOW | RTLD_LOCAL);
+    if (!lib)
+        return;
+#define LOAD(name) if (!(http.name = dlsym(lib, "curl_" #name))) goto fail;
+    CURL_API(LOAD)
+#undef LOAD
+    if (http.global_init(CURL_GLOBAL_DEFAULT) == CURLE_OK) {
+        http.ready = 1;
+        return;
+    }
+ fail:
+    dlclose(lib);
+}
+#undef CURL_API
 
 typedef struct {
     CURLM *multi;
@@ -24,12 +59,12 @@ static void transfer_free(JSRuntime *rt, JSValue obj)
     if (!t)
         return;
     if (t->multi && t->easy)
-        curl_multi_remove_handle(t->multi, t->easy);
+        http.multi_remove_handle(t->multi, t->easy);
     if (t->easy)
-        curl_easy_cleanup(t->easy);
+        http.easy_cleanup(t->easy);
     if (t->multi)
-        curl_multi_cleanup(t->multi);
-    curl_slist_free_all(t->fields);
+        http.multi_cleanup(t->multi);
+    http.slist_free_all(t->fields);
     dbuf_free(&t->headers);
     dbuf_free(&t->body);
     js_free_rt(rt, t);
@@ -85,6 +120,9 @@ static JSValue transfer_start(JSContext *ctx, JSValueConst this_val,
     size_t remaining = HEADER_LIMIT;
     int i;
 
+    pthread_once(&http_once, load_http);
+    if (!http.ready)
+        return JS_ThrowTypeError(ctx, "fetch requires libcurl.so.4 (7.85 or newer)");
     obj = JS_NewObjectClass(ctx, transfer_class_id);
     if (JS_IsException(obj))
         return obj;
@@ -94,8 +132,8 @@ static JSValue transfer_start(JSContext *ctx, JSValueConst this_val,
     JS_SetOpaque(obj, t);
     dbuf_init2(&t->body, rt, (DynBufReallocFunc *)js_realloc_rt);
     dbuf_init2(&t->headers, rt, (DynBufReallocFunc *)js_realloc_rt);
-    t->easy = curl_easy_init();
-    t->multi = curl_multi_init();
+    t->easy = http.easy_init();
+    t->multi = http.multi_init();
     if (!t->easy || !t->multi)
         goto config_error;
     url = http_string(ctx, argv[0]);
@@ -115,7 +153,7 @@ static JSValue transfer_start(JSContext *ctx, JSValueConst this_val,
             goto fail;
         }
         remaining -= strlen(line) + 2;
-        fields = curl_slist_append(t->fields, line);
+        fields = http.slist_append(t->fields, line);
         JS_FreeCString(ctx, line);
         if (!fields) {
             JS_ThrowOutOfMemory(ctx);
@@ -125,7 +163,7 @@ static JSValue transfer_start(JSContext *ctx, JSValueConst this_val,
     }
 
 #define SET(opt, value) do {                                          \
-    if (curl_easy_setopt(t->easy, CURLOPT_##opt, value) != CURLE_OK)   \
+    if (http.easy_setopt(t->easy, CURLOPT_##opt, value) != CURLE_OK)   \
         goto config_error;                                            \
 } while (0)
     SET(PROTOCOLS_STR, "http,https");
@@ -158,7 +196,7 @@ static JSValue transfer_start(JSContext *ctx, JSValueConst this_val,
         SET(NOBODY, 1L);
     SET(CUSTOMREQUEST, method);
 #undef SET
-    if (curl_multi_add_handle(t->multi, t->easy) != CURLM_OK)
+    if (http.multi_add_handle(t->multi, t->easy) != CURLM_OK)
         goto config_error;
     JS_FreeCString(ctx, url);
     JS_FreeCString(ctx, method);
@@ -182,16 +220,16 @@ static JSValue transfer_poll(JSContext *ctx, JSValueConst this_val,
 
     if (!t)
         return JS_EXCEPTION;
-    if (curl_multi_perform(t->multi, &pending) != CURLM_OK)
+    if (http.multi_perform(t->multi, &pending) != CURLM_OK)
         return JS_ThrowTypeError(ctx, "HTTP transfer failed");
     if (pending)
         return JS_UNDEFINED;
-    msg = curl_multi_info_read(t->multi, &pending);
+    msg = http.multi_info_read(t->multi, &pending);
     if (!msg || msg->msg != CURLMSG_DONE)
         return JS_ThrowTypeError(ctx, "Missing HTTP response");
     if (msg->data.result != CURLE_OK)
         return JS_ThrowTypeError(ctx, "fetch failed: %s",
-                                 curl_easy_strerror(msg->data.result));
+                                 http.easy_strerror(msg->data.result));
 
     if (!t->headers.size)
         return JS_ThrowTypeError(ctx, "Missing HTTP response headers");

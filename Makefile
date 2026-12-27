@@ -312,7 +312,7 @@ TS_LDFLAGS = -Wl,--exclude-libs,libqjs_typescript.a -Wl,--gc-sections
 endif
 
 qjs-ts: $(OBJDIR)/qjs-ts.o $(TS_NATIVE) $(TS_BUILTINS) $(OBJDIR)/repl.o $(QJS_LIB_OBJS) $(TS_LIB)
-	$(CC) $(LDFLAGS) $(LDEXPORT) $(TS_LDFLAGS) -o $@ $^ $(LIBS) -lcurl
+	$(CC) $(LDFLAGS) $(LDEXPORT) $(TS_LDFLAGS) -o $@ $^ $(LIBS)
 
 .PHONY: test-typescript test-typescript-compat
 test-typescript: qjs-ts
