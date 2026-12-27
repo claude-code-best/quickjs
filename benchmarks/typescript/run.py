@@ -17,8 +17,10 @@ from pathlib import Path
 
 UPSTREAM = "https://github.com/phosphor-icons/react.git"
 REVISION = "81ac06f9bf4b4dedf9b8fead0a1ebd47c41d67ef"
-PACKAGES = {"react": "19.3.1", "react-dom": "19.3.1", "scheduler": "0.28.0", "esbuild": "0.28.2"}
+PACKAGES = {"react": "19.3.1", "react-dom": "19.3.1", "scheduler": "0.28.0",
+            "esbuild": "0.28.2", "zod": "4.6.7", "hono": "5.0.6"}
 RENDER = Path(__file__).with_name("render.tsx")
+PROJECTS = Path(__file__).with_name("projects.tsx")
 # Bun 1.5.0 with the pinned dependencies, including the final newline.
 GOLDEN = "029bc46707871191c2dc065082fe5b20e67ddd9e7be5e74dc3a7acb17626635b"
 
@@ -55,7 +57,8 @@ def prepare(root):
     # Keep the same vendor bundle available to pre-resolver --baseline builds.
     (root / "react-dom").mkdir()
     (root / "react-dom/server").write_text('export {renderToStaticMarkup} from "react"\n')
-    shutil.copyfile(RENDER, root / RENDER.name)
+    for source in (RENDER, PROJECTS):
+        shutil.copyfile(source, root / source.name)
 
 
 def verify(root):
@@ -66,10 +69,12 @@ def verify(root):
         raise SystemExit("Expected the unmodified pinned Phosphor source")
     for name, version in PACKAGES.items():
         package = root / "node_modules" / name / "package.json"
-        if json.loads(package.read_text())["version"] != version:
+        if not package.is_file() or json.loads(package.read_text())["version"] != version:
             raise SystemExit(f"Expected {name}@{version}")
-    if (root / RENDER.name).read_bytes() != RENDER.read_bytes():
-        raise SystemExit("Stale render.tsx in --phosphor")
+    for source in (RENDER, PROJECTS):
+        fixture = root / source.name
+        if not fixture.is_file() or fixture.read_bytes() != source.read_bytes():
+            raise SystemExit(f"Stale {source.name} in --phosphor")
 
 
 def fixtures(root):
@@ -143,9 +148,9 @@ def executable(name):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--phosphor", type=Path, metavar="DIR",
-                        help="run the Phosphor SSR catalog instead of the small fixtures")
+                        help="check Zod and Hono, then benchmark Phosphor SSR")
     parser.add_argument("--prepare", action="store_true",
-                        help="install Phosphor into an empty --phosphor directory and exit")
+                        help="install project fixtures into an empty --phosphor directory and exit")
     parser.add_argument("--qjs", default="./qjs-ts")
     parser.add_argument("--baseline", help="previous QuickJS binary")
     parser.add_argument("--bun", default="bun")
@@ -180,8 +185,17 @@ def main():
             version = subprocess.run([binary, flag], capture_output=True, text=True).stdout
             report["engines"][label] = {"version": version.splitlines()[0] if version else None,
                                         "sha256": hashlib.sha256(binary.read_bytes()).hexdigest()}
+    env = None
+    flags = {}
     if args.phosphor:
         report.update(phosphor=REVISION, packages=PACKAGES)
+        # Check the same assertions on current engines, outside the timed SSR runs.
+        env = dict(os.environ, NODE_ENV="production")
+        flags["bun"] = ["--no-install"]
+        expected = hashlib.sha256(b"Zod and Hono ok\n").hexdigest()
+        for label in ("bun", "qjs"):
+            sample(engines[label], args.phosphor / PROJECTS.name, flags.get(label, []), expected, env)
+        print("Zod and Hono ok (Bun and qjs-ts)")
     print(f"{'fixture':<15} {'engine':<11} {'median ms':>10} {'p95 ms':>10}")
     labels = list(engines)
     # Rotate each ordering of the other engines so short runs are balanced too.
@@ -191,14 +205,10 @@ def main():
         orders.extend(order[i:] + order[:i] for i in range(len(order)))
     with tempfile.TemporaryDirectory() as directory:
         root = Path(directory)
-        flags = {}
-        env = None
         if args.cache:
             (root / "cache").mkdir(mode=0o700)
             flags["cached"] = ["--ts-cache", str(root / "cache")]
         if args.phosphor:
-            env = dict(os.environ, NODE_ENV="production")
-            flags["bun"] = ["--no-install"]
             cases = [(args.phosphor / RENDER.name, GOLDEN)]
         else:
             cases = ((source, hashlib.sha256(expected).hexdigest())

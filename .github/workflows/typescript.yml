@@ -41,14 +41,14 @@ jobs:
           ./qjs-ts tests/test_std.js
           ./qjs-ts tests/test_cyclic_import.js
           ./qjs-ts tests/test_numeric_execution.js
-      - name: Check Phosphor SSR and benchmark against Bun
+      - name: Check Zod, Hono and Phosphor SSR against Bun
         shell: bash
         run: |
           work="$RUNNER_TEMP/phosphor"
           bench=benchmarks/typescript/run.py
           python3 "$bench" --prepare --phosphor "$work"
           exec > >(tee -a "$GITHUB_STEP_SUMMARY")
-          echo '### Phosphor React SSR (9,072 SVGs) and direct execution'
+          echo '### Zod, Hono, Phosphor React SSR (9,072 SVGs) and direct execution'
           echo
           echo '```'
           bun --version
